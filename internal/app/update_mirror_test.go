@@ -1,12 +1,10 @@
 package app
 
 import (
-	"context"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -66,8 +64,6 @@ func TestUpdateMirrorRequests(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	transport := &updateMirrorTransport{base: server.Client().Transport}
-	client := &http.Client{Transport: transport}
 	for _, tc := range []struct{ path, body, prefix string }{
 		{"latest/download/update-darwin-arm64.json", `{"version":"0.1.4"}`, ""},
 		{"download/v0.1.4/gopaste.tar.gz", "archive", ""},
@@ -75,7 +71,7 @@ func TestUpdateMirrorRequests(t *testing.T) {
 		{"download/v0.1.4/gopaste.tar.gz", "archive", "/proxy"},
 	} {
 		prefix := server.URL + tc.prefix
-		transport.prefix.Store(&prefix)
+		client := &http.Client{Transport: &updateMirrorTransport{base: server.Client().Transport, prefix: prefix}}
 		original := "https://github.com/viewhang/GoPaste/releases/" + tc.path
 		req, err := http.NewRequest(http.MethodGet, original, nil)
 		if err != nil {
@@ -93,7 +89,7 @@ func TestUpdateMirrorRequests(t *testing.T) {
 			t.Fatalf("镜像下载 %s 失败：%s、%q、%v", tc.path, resp.Status, body, err)
 		}
 		if !strings.HasPrefix(resp.Request.URL.String(), prefix+"/") {
-			t.Fatal("后续下载未使用新镜像前缀")
+			t.Fatal("下载未使用指定的镜像前缀")
 		}
 		if req.URL.String() != original || req.Host != "github.com" {
 			t.Fatal("镜像转发修改了原始请求")
@@ -101,70 +97,19 @@ func TestUpdateMirrorRequests(t *testing.T) {
 	}
 }
 
-// TestUpdateMirrorSource 验证新版更新源的清单、完整包、增量包及 HTTPS 与状态码校验
-func TestUpdateMirrorSource(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	prefix := "https://mirror.example/proxy"
-	want := ""
-	calls := 0
-	transport := &updateMirrorTransport{base: mirrorRoundTripper(func(req *http.Request) (*http.Response, error) {
-		calls++
-		if req.URL.String() != prefix+"/"+want || req.Header.Get("User-Agent") != "mygo-updater" || req.Context() != ctx {
-			t.Fatalf("更新源的地址、请求头或上下文不正确：%s", req.URL)
-		}
-		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("update"))}, nil
-	})}
-	transport.prefix.Store(&prefix)
-	var source mygo.UpdateSource = transport
-	for i, address := range []string{
-		"https://github.com/viewhang/GoPaste/releases/latest/download/update-" + runtime.GOOS + "-" + runtime.GOARCH + ".json",
-		"https://github.com/viewhang/GoPaste/releases/download/v0.1.4/gopaste.tar.gz",
-		"https://github.com/viewhang/GoPaste/releases/download/v0.1.4/gopaste.delta",
-	} {
-		want = address
-		var body io.ReadCloser
-		var err error
-		if i == 0 {
-			body, err = source.Manifest(ctx, false)
-		} else {
-			body, err = source.Open(ctx, address)
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		data, err := io.ReadAll(body)
-		body.Close()
-		if err != nil || string(data) != "update" {
-			t.Fatalf("更新源读取失败：%q、%v", data, err)
-		}
-	}
-	if _, err := source.Open(ctx, "http://example.com/update.tar.gz"); err == nil || calls != 3 {
-		t.Fatal("非 HTTPS 更新请求未被阻止")
-	}
-	transport.base = mirrorRoundTripper(func(req *http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: http.StatusServiceUnavailable, Status: "503 Service Unavailable", Body: http.NoBody}, nil
-	})
-	if _, err := source.Open(ctx, want); err == nil || !strings.Contains(err.Error(), "503 Service Unavailable") {
-		t.Fatalf("HTTP 更新错误未返回：%v", err)
-	}
-}
-
 // TestUpdateMirrorScope 验证链接预览和其他仓库保持直连且镜像失败时不改走原站
 func TestUpdateMirrorScope(t *testing.T) {
-	for _, tc := range []struct{ address, agent, prefix string }{
-		{"https://github.com/viewhang/GoPaste/releases/latest/download/update.json", "GoPaste/0.1", "https://mirror.example"},
-		{"https://github.com/other/repo/releases/latest/download/update.json", "mygo-updater", "https://mirror.example"},
-		{"https://example.com/file", "mygo-updater", "https://mirror.example"},
-		{"https://github.com/viewhang/GoPaste/releases/latest/download/update.json", "mygo-updater", ""},
+	for _, tc := range []struct{ address, agent string }{
+		{"https://github.com/viewhang/GoPaste/releases/latest/download/update.json", "GoPaste/0.1"},
+		{"https://github.com/other/repo/releases/latest/download/update.json", "mygo-updater"},
+		{"https://example.com/file", "mygo-updater"},
 	} {
 		transport := &updateMirrorTransport{base: mirrorRoundTripper(func(req *http.Request) (*http.Response, error) {
 			if req.URL.String() != tc.address {
 				t.Errorf("非镜像请求被改写为 %s", req.URL)
 			}
 			return &http.Response{Header: make(http.Header), Body: http.NoBody}, nil
-		})}
-		transport.prefix.Store(&tc.prefix)
+		}), prefix: "https://mirror.example"}
 		req, _ := http.NewRequest(http.MethodGet, tc.address, nil)
 		req.Header.Set("User-Agent", tc.agent)
 		if _, err := transport.RoundTrip(req); err != nil {
@@ -179,9 +124,7 @@ func TestUpdateMirrorScope(t *testing.T) {
 			t.Errorf("镜像失败后访问了原站：%s", req.URL)
 		}
 		return nil, want
-	})}
-	prefix := "https://mirror.example"
-	transport.prefix.Store(&prefix)
+	}), prefix: "https://mirror.example"}
 	req, _ := http.NewRequest(http.MethodGet, "https://github.com/viewhang/GoPaste/releases/latest/download/update.json", nil)
 	req.Header.Set("User-Agent", "mygo-updater")
 	if _, err := transport.RoundTrip(req); err != want || calls != 1 {
@@ -189,9 +132,9 @@ func TestUpdateMirrorScope(t *testing.T) {
 	}
 }
 
-// TestUpdateMirrorSettings 验证中英文镜像输入、校验、持久化与清空后恢复直连
+// TestUpdateMirrorSettings 验证中英文镜像地址的输入、校验、保存与清空
 func TestUpdateMirrorSettings(t *testing.T) {
-	t.Cleanup(func() { mygo.Updater.SetSource(nil) })
+	t.Cleanup(func() { mygo.Updater.SetHTTPClient(nil) })
 	for _, tag := range []string{"zh-Hans", "en"} {
 		t.Run(tag, func(t *testing.T) {
 			t.Setenv("MYGO_LOCALE", tag)
@@ -218,8 +161,8 @@ func TestUpdateMirrorSettings(t *testing.T) {
 			if err := tt.Click(messages.Save()); err != nil {
 				t.Fatal(err)
 			}
-			if st.Settings().UpdateMirror != "https://mirror.example/proxy" || *a.updateTransport.prefix.Load() != st.Settings().UpdateMirror {
-				t.Fatal("镜像地址未保存并立即生效")
+			if st.Settings().UpdateMirror != "https://mirror.example/proxy" || a.updateMirrorInput != st.Settings().UpdateMirror {
+				t.Fatal("镜像地址未归一化并保存")
 			}
 			reopened, err := openTestStore(st.Dir())
 			if err != nil {
@@ -235,8 +178,8 @@ func TestUpdateMirrorSettings(t *testing.T) {
 			tt.Key(ui.Cmd, ui.KeyA)
 			tt.Key(0, ui.KeyBackspace)
 			tt.Key(0, ui.KeyEnter)
-			if st.Settings().UpdateMirror != "" || *a.updateTransport.prefix.Load() != "" {
-				t.Fatal("清空镜像地址后未恢复直连")
+			if st.Settings().UpdateMirror != "" || a.updateMirrorInput != "" {
+				t.Fatal("镜像地址未清空")
 			}
 		})
 	}

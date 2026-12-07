@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/netproxy"
 	"github.com/egoist/mygo/ui"
 
 	"gopaste/internal/clip"
@@ -116,8 +115,6 @@ type App struct {
 	recording      string
 	shortcutError  string
 	updatesEnabled bool
-	// updateTransport 将更新请求路由到当前镜像
-	updateTransport *updateMirrorTransport
 	// updateMirrorInput 保存镜像地址输入框中尚未应用的内容
 	updateMirrorInput string
 	// updateMirrorError 显示镜像地址的校验错误
@@ -142,11 +139,10 @@ type App struct {
 // NewApp 创建应用状态并限制链接预览的并发任务数
 func NewApp() *App {
 	return &App{
-		imageScale:      1,
-		legacyPNGs:      make(map[string]bool),
-		previewSlots:    make(chan struct{}, 2),
-		settingsPage:    "general",
-		updateTransport: &updateMirrorTransport{base: netproxy.Transport()},
+		imageScale:   1,
+		legacyPNGs:   make(map[string]bool),
+		previewSlots: make(chan struct{}, 2),
+		settingsPage: "general",
 	}
 }
 
@@ -166,7 +162,7 @@ func (a *App) ready() {
 	}
 	a.st = st
 	a.reload()
-	a.setUpdateMirror(a.settings.UpdateMirror)
+	setUpdateMirror(a.settings.UpdateMirror)
 	if a.settings.Form == formPanel {
 		a.form = formPanel
 	}
