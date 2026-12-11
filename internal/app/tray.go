@@ -18,7 +18,6 @@ func (a *App) setUpTray() {
 		Icon: assets.TrayIcon,
 		// The glyph is one colour, so macOS tints it with the bar.
 		IconIsTemplate: true,
-		ToolTip:        "GoPaste",
 		Title:          "",
 	})
 	if err != nil {
