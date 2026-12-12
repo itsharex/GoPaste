@@ -6,7 +6,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"gopaste/internal/types"
+	"gopaste/internal/store"
 )
 
 // barView 按当前主题显示贴底长条并在预览时向上扩展
@@ -106,7 +106,7 @@ func (a *App) barStrip(p palette) {
 					})
 					type item struct {
 						index  int
-						record *types.Record
+						record store.RecordRef
 					}
 					ui.For(func() []item {
 						rows, area := a.vis.Get(), visible.Get()
@@ -119,5 +119,5 @@ func (a *App) barStrip(p palette) {
 				})
 			})
 		})
-	}, func() { a.emptyState(p) })
+	}, func() { ui.Show(func() bool { return !a.searching.Get() }, func() { a.emptyState(p) }) })
 }

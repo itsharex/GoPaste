@@ -7,6 +7,7 @@ import (
 	"image"
 	"log"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -82,7 +83,7 @@ type App struct {
 
 	// search 和 list 只引用当前挂载的搜索框与虚拟列表
 	search            ui.Element
-	list              *ui.ListElement[*types.Record, string]
+	list              *ui.ListElement[store.RecordRef, string]
 	strip, listScroll *ui.ScrollState
 	// stripOffset 在键盘跳转时提前挂载目标卡片，滚动后与实际位置同步
 	stripOffset *ui.Signal[float32]
@@ -113,7 +114,16 @@ type App struct {
 	// pages 最多保留两个分页摘要，避免滚动后积累完整历史
 	pages     map[int][]*types.Record
 	pageOrder []int
-	vis       *ui.Signal[[]*types.Record]
+	vis       *ui.Signal[[]store.RecordRef]
+	// historyCount 独立通知设置页更新总数，隐藏时不依赖面板筛选
+	historyCount *ui.Signal[int]
+	// refreshPending 合并已投递但尚未执行的后台刷新
+	refreshPending atomic.Bool
+	// post 在窗口建立后将后台任务结果送回主线程
+	post func(func())
+	// searchCancel 取消上一次未结束的筛选
+	searchCancel context.CancelFunc
+	searching    *ui.Signal[bool]
 	// filterValid 标记筛选结果是否仍对应当前记录与列表规则
 	filterValid bool
 	// filterQuery 保存最近一次筛选使用的搜索词
@@ -146,7 +156,6 @@ type App struct {
 	fileAuthorization *fileAuthorization
 	// choosingPasteFolder 标记授权选择器正在打开以保持面板
 	choosingPasteFolder *ui.Signal[bool]
-	lastReload          time.Time
 }
 
 // NewApp 创建应用状态并初始化后台任务上下文和链接预览队列
@@ -165,7 +174,9 @@ func NewApp() *App {
 		form:                 ui.NewSignal(formBar),
 		preview:              ui.NewSignal(false),
 		detail:               ui.NewSignal[*types.Record](nil),
-		vis:                  ui.NewSignalFunc[[]*types.Record](nil, nil),
+		vis:                  ui.NewSignalFunc[[]store.RecordRef](nil, nil),
+		historyCount:         ui.NewSignal(0),
+		searching:            ui.NewSignal(false),
 		hidden:               ui.NewSignal(false),
 		preferences:          ui.NewSignal(0),
 		installedApps:        ui.NewSignalFunc[[]mygo.InstalledApp](nil, nil),
@@ -202,6 +213,7 @@ func (a *App) ready() {
 		return
 	}
 	a.st = st
+	a.hidden.Set(true)
 	a.reload()
 	setUpdateMirror(a.settings.UpdateMirror)
 	if a.settings.Form == formPanel {
@@ -209,7 +221,6 @@ func (a *App) ready() {
 	}
 	shellReady = true
 
-	a.hidden.Set(true)
 	a.win = mygo.NewWindow(mygo.WindowOptions{
 		Title:             "GoPaste",
 		Width:             panelWidth,
@@ -229,6 +240,7 @@ func (a *App) ready() {
 		DisableShadow:     false,
 		Content:           ui.View(a.view),
 	})
+	a.post = a.win.Update
 	offClose := a.win.OnClose(func(e *mygo.CloseEvent) {
 		e.PreventDefault()
 		a.hide()
@@ -283,38 +295,40 @@ func (a *App) shutdown() {
 	}
 }
 
-// refresh 将后台更新发往主线程并跳过退出后才送达的刷新
+// refresh 将连续的后台变更合并到下一次主线程更新
 func (a *App) refresh() {
-	if a.win == nil {
+	if a.post == nil || !a.refreshPending.CompareAndSwap(false, true) {
 		return
 	}
-	a.win.Update(func() {
+	a.post(func() {
+		a.refreshPending.Store(false)
 		if a.ctx.Err() == nil {
-			a.reload()
+			a.refreshHistory()
 		}
 	})
 }
 
-// reload 在主线程刷新设置、当前筛选结果与正在预览的记录
+// reload 隐藏期间仅同步设置和计数，显示时按最后一次筛选条件加载
 func (a *App) reload() {
 	if a.st == nil {
 		return
 	}
-	a.lastReload = time.Now()
 	a.settings = a.st.Settings()
-	// 同一筛选条件下后台新增或重排记录时，保持用户选中的记录不变
-	var selected string
-	if i := a.sel.Peek(); i >= 0 && i < len(a.vis.Peek()) && a.filterTab == a.tab.Peek() && a.filterQuery == a.query.Peek() {
-		selected = a.vis.Peek()[i].ID
-	}
+	a.refreshHistory()
+}
+
+// refreshHistory 让采集与预览共享同一次历史刷新，避免复制未改变的偏好
+func (a *App) refreshHistory() {
+	a.historyCount.Set(a.st.Count())
 	a.filterValid = false
-	rows := a.filtered()
-	if selected != "" {
-		if i := slices.IndexFunc(rows, func(r *types.Record) bool { return r.ID == selected }); i >= 0 {
-			a.sel.Set(i)
+	if a.hidden.Peek() {
+		if len(a.vis.Peek()) > 0 {
+			a.vis.Set(nil)
 		}
+		a.pages, a.pageOrder = nil, nil
+		return
 	}
-	a.clampSel()
+	a.filtered()
 	if detail := a.detail.Peek(); detail != nil {
 		if r, ok := a.st.Get(detail.ID); ok {
 			a.detail.Set(r)
@@ -337,24 +351,6 @@ func (a *App) clampSel() {
 	if a.sel.Peek() < 0 {
 		a.sel.Set(0)
 	}
-}
-
-// ---- tabs and filtering ----
-
-// filtered 在记录、列表或搜索词变化时筛选记录并复用未变化的结果
-func (a *App) filtered() []*types.Record {
-	if a.filterValid && a.filterQuery == a.query.Peek() && a.filterTab == a.tab.Peek() {
-		return a.vis.Peek()
-	}
-	out, err := a.st.IDs(a.currentTab(), a.query.Peek())
-	if err != nil {
-		a.storageError(err)
-	}
-	a.pages = make(map[int][]*types.Record)
-	a.pageOrder = nil
-	a.filterValid, a.filterQuery, a.filterTab = true, a.query.Peek(), a.tab.Peek()
-	a.vis.Set(out)
-	return out
 }
 
 // selected 返回正在预览的完整记录或列表中选中的卡片摘要
@@ -385,7 +381,7 @@ func (a *App) recordAt(i int) *types.Record {
 	records, err := a.st.Summaries(ids)
 	if err != nil {
 		a.storageError(err)
-		return a.vis.Peek()[i]
+		return &types.Record{ID: a.vis.Peek()[i].ID, Summary: true}
 	}
 	byID := make(map[string]*types.Record, len(records))
 	for _, r := range records {
@@ -395,7 +391,7 @@ func (a *App) recordAt(i int) *types.Record {
 	for j, id := range ids {
 		ordered[j] = byID[id]
 		if ordered[j] == nil {
-			ordered[j] = a.vis.Peek()[start+j]
+			ordered[j] = &types.Record{ID: id, Summary: true}
 		}
 	}
 	if a.pages == nil {
@@ -557,6 +553,7 @@ func (a *App) show() {
 		a.hide()
 		return
 	}
+	a.hidden.Set(false)
 	a.reload()
 	a.preview.Set(false)
 	a.detail.Set(nil)
@@ -564,7 +561,6 @@ func (a *App) show() {
 	a.sel.Set(0)
 	a.place(!a.win.IsVisible())
 	a.imageScale = mygo.Screen.DisplayMatching(a.win.Bounds()).ScaleFactor
-	a.hidden.Set(false)
 	a.win.Show()
 	a.win.Focus()
 	a.search.Focus()
@@ -578,6 +574,7 @@ func (a *App) hide() {
 		return
 	}
 	a.hidden.Set(true)
+	a.stopSearch()
 	a.hintOpen.Set(false)
 	a.preview.Set(false)
 	a.detail.Set(nil)

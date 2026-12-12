@@ -29,12 +29,17 @@ func (c *cipherConnector) Connect(context.Context) (driver.Conn, error) { return
 
 // connectDatabase 打开仅使用一个连接的 SQLCipher 数据库
 func connectDatabase(path string, key []byte) *sql.DB {
+	return databasePool(path, key, "_synchronous=FULL")
+}
+
+// databasePool 为单个读或写连接设置密钥与独立的连接选项
+func databasePool(path string, key []byte, options string) *sql.DB {
 	name := filepath.ToSlash(path)
 	if strings.HasPrefix(name, "//") {
 		name = "//" + name
 	}
 	uri := (&url.URL{Path: name}).EscapedPath()
-	db := sql.OpenDB(&cipherConnector{path: "file:" + uri + "?_synchronous=FULL", engine: sqlcipher.SQLiteDriver{EncryptionKeyBytes: key}})
+	db := sql.OpenDB(&cipherConnector{path: "file:" + uri + "?" + options, engine: sqlcipher.SQLiteDriver{EncryptionKeyBytes: key}})
 	db.SetMaxOpenConns(1)
 	return db
 }

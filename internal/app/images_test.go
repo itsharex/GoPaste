@@ -356,6 +356,7 @@ func TestBarVisibleImages(t *testing.T) {
 	t.Cleanup(func() { st.Close() })
 	a := NewApp()
 	a.st = st
+	var first, last string
 	for i := range 112 {
 		img := image.NewRGBA(image.Rect(0, 0, 8, 8))
 		img.SetRGBA(0, 0, color.RGBA{R: uint8(i), A: 255})
@@ -363,8 +364,15 @@ func TestBarVisibleImages(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a.vis.Set(append(a.vis.Peek(), &types.Record{ID: fmt.Sprint(i), Kind: types.KindImage, Image: name}))
+		if i == 0 {
+			first = name
+		}
+		last = name
+		if _, _, err := st.Capture(&types.Record{ID: fmt.Sprint(i), Kind: types.KindImage, Image: name}, nil, nil); err != nil {
+			t.Fatal(err)
+		}
 	}
+	a.reload()
 	tt := ui.NewTester(func() { a.barStrip(pal()) }, 900, 180)
 	if len(a.images.items) > 8 {
 		t.Fatalf("屏幕外图片被解码：%d 张", len(a.images.items))
@@ -380,7 +388,7 @@ func TestBarVisibleImages(t *testing.T) {
 		t.Fatalf("滚动后的构建数量或范围异常：%d 张，%v / %v", len(a.images.items), a.strip.MaxX(), maxX)
 	}
 	for key := range a.images.items {
-		if key == a.vis.Peek()[0].Image || key == a.vis.Peek()[len(a.vis.Peek())-1].Image {
+		if key == first || key == last {
 			t.Fatal("远离可见区域的图片被解码")
 		}
 	}

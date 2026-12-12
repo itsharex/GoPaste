@@ -234,7 +234,7 @@ func (a *App) settingsData(p palette) {
 				})
 			})
 			ui.Divider()
-			ui.DynamicOn(func() int { a.vis.Get(); return a.st.Count() }, func(count int) {
+			ui.DynamicOn(a.historyCount.Get, func(count int) {
 				settingRow(p, locales.ClearHistory(), locales.RecordsPresent(count), func() {
 					a.themeButton(locales.ClearAction()).Style(style.TextColor(p.danger)).OnClick(func() {
 						res, err := mygo.Dialog.Message(mygo.MessageOptions{

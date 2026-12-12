@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"gopaste/internal/locales"
+	"gopaste/internal/store"
 	"gopaste/internal/types"
 )
 
@@ -256,7 +257,7 @@ func (a *App) addTabButton(p palette) {
 // listPane 保持滚动偏移展示虚拟记录列表并为悬浮玻璃控制区预留空间
 func (a *App) listPane(p palette) {
 	selected := ui.NewSelector(a.sel)
-	list := ui.List(a.vis, func(item *types.Record) string { return item.ID }, func(_ *types.Record, row ui.ListRow) {
+	list := ui.List(a.vis, func(item store.RecordRef) string { return item.ID }, func(_ store.RecordRef, row ui.ListRow) {
 		// 记录保留原有标识但位置改变时，重新绑定索引和选择事件
 		ui.DynamicOn(row.Index, func(i int) { a.panelRow(a.recordAt(i), i, selected) })
 	}).RowHeight(a.panelRowHeight()).KeepOffset(true).Style(style.Grow(1), style.Padding(panelListPadding, 7), style.Gap(panelRowGap))
@@ -271,7 +272,7 @@ func (a *App) listPane(p palette) {
 		list.Style(style.Padding(glassHeaderHeight+panelListPadding, 10, panelListPadding)).ScrollbarInsets(style.Pad(glassHeaderHeight, 0, 0))
 	}
 	list.Children(func() {
-		ui.Show(func() bool { return len(a.vis.Get()) == 0 }, func() { a.emptyState(p) })
+		ui.Show(func() bool { return len(a.vis.Get()) == 0 && !a.searching.Get() }, func() { a.emptyState(p) })
 	})
 }
 

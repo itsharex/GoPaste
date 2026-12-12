@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -296,29 +297,68 @@ func (s *Store) commitTxLocked(tx *sql.Tx, next []*types.Record, row *recordRow,
 		}
 	}
 	s.records, s.byID, s.positions = next, kept, positions
+	s.revision.Add(1)
 	s.removeUnusedLocked(candidates)
 	return nil
 }
 
-// IDs 返回符合搜索和列表规则的有序记录标识
-func (s *Store) IDs(tab types.Tab, query string) ([]*types.Record, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// RecordRef 引用不可变元数据，内容替换后同一 ID 的卡片也能检测到变化
+type RecordRef struct {
+	ID   string
+	meta *types.Record
+}
+
+// Revision 返回最后一次提交的历史版本
+func (s *Store) Revision() uint64 { return s.revision.Load() }
+
+// IDs 同步返回符合搜索和列表规则的有序记录标识
+func (s *Store) IDs(tab types.Tab, query string) ([]RecordRef, error) {
+	return s.QueryIDs(context.Background(), tab, query)
+}
+
+// QueryIDs 直接从内存提取普通列表，含关键词或智能规则时在独立连接上查询
+func (s *Store) QueryIDs(ctx context.Context, tab types.Tab, query string) ([]RecordRef, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !tab.Smart && strings.TrimSpace(query) == "" {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.closed {
+			return nil, fs.ErrClosed
+		}
+		refs := make([]RecordRef, 0, len(s.records))
+		for _, r := range s.records {
+			if tab.ID == "all" || r.ListID == tab.ID {
+				refs = append(refs, RecordRef{r.ID, r})
+			}
+		}
+		return refs, nil
+	}
 	where, args := queryClause(tab, query)
-	rows, err := s.db.Query("SELECT id FROM records WHERE "+where+" ORDER BY position DESC", args...)
+	rows, err := s.reader.QueryContext(ctx, "SELECT id FROM records WHERE "+where+" ORDER BY position DESC", args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var records []*types.Record
+	var refs []RecordRef
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var ref RecordRef
+		if err := rows.Scan(&ref.ID); err != nil {
 			return nil, err
 		}
-		records = append(records, &types.Record{ID: id})
+		refs = append(refs, ref)
 	}
-	return records, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// 先释放查询连接再读取元数据，避免遍历正文期间持有写锁
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range refs {
+		refs[i].meta = s.byID[refs[i].ID]
+	}
+	return refs, ctx.Err()
 }
 
 // Summaries 按指定标识批量读取当前页的卡片摘要

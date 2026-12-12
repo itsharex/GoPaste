@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gopaste/internal/types"
@@ -42,8 +43,12 @@ type Store struct {
 	dir     string
 	blobDir string
 	// records 仅缓存清理和去重需要的元数据，不保留正文与文件列表
-	records   []*types.Record
-	db        *sql.DB
+	records []*types.Record
+	db      *sql.DB
+	// reader 只在查询时打开一个只读连接，避免搜索阻塞写入
+	reader *sql.DB
+	// revision 标记已经提交的历史变更，用于丢弃过期的查询结果
+	revision  atomic.Uint64
 	cipher    vaultCipher
 	positions map[string]int64
 	byID      map[string]*types.Record
@@ -104,6 +109,8 @@ func OpenWithKey(dir string, key []byte) (*Store, error) {
 	// 清理启动前遗留的无引用文件，此时还没有采集或预览任务
 	s.CollectGarbage()
 
+	s.reader = databasePool(filepath.Join(s.dir, databaseFile), s.cipher.database, "mode=ro&_query_only=on")
+	s.reader.SetConnMaxIdleTime(30 * time.Second)
 	success = true
 	return s, nil
 }
@@ -592,7 +599,7 @@ func (s *Store) Close() error {
 		return nil
 	}
 	s.closed = true
-	return s.db.Close()
+	return errors.Join(s.reader.Close(), s.db.Close())
 }
 
 // NewID 生成记录的随机标识

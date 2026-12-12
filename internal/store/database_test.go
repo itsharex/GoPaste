@@ -444,3 +444,34 @@ func TestListRules(t *testing.T) {
 		}
 	}
 }
+
+// TestQueryIDs 验证普通列表直接复用内存顺序且只读查询支持取消
+func TestQueryIDs(t *testing.T) {
+	s := storageTest(t, 1)
+	captureTest(t, s, &types.Record{ID: "a", ListID: "work", Kind: types.KindText, Text: "Alpha"}, nil, nil)
+	captureTest(t, s, &types.Record{ID: "b", Kind: types.KindText, Text: "Beta"}, nil, nil)
+	all := types.Tab{ID: "all"}
+	refs, err := s.IDs(all, " ")
+	if err != nil || len(refs) != 2 || refs[0].ID != "b" || s.reader.Stats().OpenConnections != 0 {
+		t.Fatal("未使用内存顺序")
+	}
+	work, err := s.IDs(types.Tab{ID: "work"}, "")
+	if err != nil || len(work) != 1 || work[0] != refs[1] {
+		t.Fatal("普通列表归属错误")
+	}
+	if _, _, err := s.UpdatePreview("a", nil, "", func(r *types.Record) { r.Title = "新标题" }); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := s.IDs(all, "新标题")
+	if err != nil || len(updated) != 1 || updated[0] == refs[1] {
+		t.Fatal("未识别同一记录的更新")
+	}
+	if _, err := s.reader.Exec("DELETE FROM records"); err == nil {
+		t.Fatal("读连接可写")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := s.QueryIDs(ctx, all, "Alpha"); err != context.Canceled {
+		t.Fatal("未取消查询")
+	}
+}

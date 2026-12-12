@@ -39,7 +39,6 @@ func (a *App) view() {
 			return filter{a.query.Get(), a.tab.Get()}
 		}, func(_, _ filter) {
 			a.filtered()
-			a.clampSel()
 		})
 		a.keyboard()
 		ui.DynamicOn(a.appearance(), func(_ appearance) {
