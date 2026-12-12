@@ -609,6 +609,45 @@ func TestNewRecordScrollPosition(t *testing.T) {
 	}
 }
 
+// TestSettingsSidebarSelection 验证点击后鼠标仍停在选中项时，文字和底色都实际绘制出来
+func TestSettingsSidebarSelection(t *testing.T) {
+	for _, theme := range []int{themeClassic, themeGlass} {
+		for _, dark := range []bool{false, true} {
+			t.Run(fmt.Sprintf("theme-%d-dark-%v", theme, dark), func(t *testing.T) {
+				a := NewApp()
+				defer a.cancel()
+				a.settings = types.DefaultSettings()
+				a.settings.Theme = theme
+				tt := ui.NewTester(a.settingsView, 720, 520)
+				defer tt.Close()
+				tt.SetDark(dark)
+				tt.SetScale(2)
+				label := locales.Shortcuts()
+				if err := tt.Click(label); err != nil {
+					t.Fatal(err)
+				}
+				r, ok := tt.Find(label)
+				if !ok || r.X >= 160 {
+					t.Fatal("未找到侧栏中的快捷键标签")
+				}
+				// 检查标签区域的像素，避免仅凭控件存在就判定文字可见
+				img, p := tt.Image(), paletteFor(dark)
+				text, background := false, false
+				for y := int(r.Y * 2); y < int((r.Y+r.H)*2); y++ {
+					for x := int(r.X * 2); x < int((r.X+r.W)*2); x++ {
+						pixel := img.RGBAAt(x, y)
+						text = text || pixel == (color.RGBA{p.accent.R, p.accent.G, p.accent.B, 255})
+						background = background || pixel == (color.RGBA{p.accentSoft.R, p.accentSoft.G, p.accentSoft.B, 255})
+					}
+				}
+				if !text || !background {
+					t.Fatalf("悬停选中项缺少文字色或底色：文字 %v，底色 %v", text, background)
+				}
+			})
+		}
+	}
+}
+
 // TestGlassSettingsHeader 验证设置标题栏与菜单固定、窗口按钮避让及主题切换
 func TestGlassSettingsHeader(t *testing.T) {
 	for _, dark := range []bool{false, true} {

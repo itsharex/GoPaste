@@ -32,7 +32,8 @@ func (a *App) settingsView() {
 				menu := ui.Sidebar(a.settingsPage, func() {
 					for _, page := range pages {
 						item := ui.SidebarItem(page.id, nil, page.title)
-						item.Style(style.When(func() bool { return page.id == a.settingsPage.Get() }, style.Background(p.accentSoft), style.TextColor(p.accent)))
+						// 选中态优先于悬停态，避免鼠标停留时背景与文字同色
+						item.Style(style.Checked(style.Background(p.accentSoft), style.TextColor(p.accent)))
 					}
 				}).Style(style.Width(160), style.Background(p.chrome))
 				if a.settings.Theme == themeGlass {
