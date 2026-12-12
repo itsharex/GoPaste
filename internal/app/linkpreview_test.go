@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"image"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,11 +19,21 @@ import (
 
 // TestLinkPreviewStorageLimit 验证超限的预览图或标题不会影响原链接或留下加载状态
 func TestLinkPreviewStorageLimit(t *testing.T) {
+	// 生成能通过图片头校验但超过测试库容量的有效 PNG，确保命中存储拒绝分支
+	img := image.NewNRGBA(image.Rect(0, 0, 640, 480))
+	rng := rand.NewChaCha8([32]byte{1})
+	if _, err := rng.Read(img.Pix); err != nil {
+		t.Fatal(err)
+	}
+	large := encodePNG(img)
+	if len(large) <= 1<<20 || len(large) > 4<<20 {
+		t.Fatal("测试图片大小不符合容量条件")
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/image":
 			w.Header().Set("Content-Type", "image/png")
-			fmt.Fprint(w, strings.Repeat("a", 1<<20))
+			w.Write(large)
 		case "/with-image":
 			fmt.Fprint(w, `<title>网页标题</title><meta property="og:image" content="/image">`)
 		case "/long-title":
