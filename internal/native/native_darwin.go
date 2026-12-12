@@ -38,6 +38,7 @@ var (
 	msgSend                    uintptr
 	poolPushAddr               uintptr
 	poolPopAddr                uintptr
+	cfRelease                  func(uintptr)
 	cgEventCreateKeyboardEvent func(source uintptr, key uint16, down bool) uintptr
 	cgEventSetFlags            func(event uintptr, flags uint64)
 	cgEventPost                func(tap uint32, event uintptr)
@@ -89,6 +90,7 @@ func load() {
 		poolPopAddr = mustDlsym(libObjC, "objc_autoreleasePoolPop")
 
 		purego.RegisterLibFunc(&dlsymObject, purego.RTLD_DEFAULT, "dlsym")
+		purego.RegisterLibFunc(&cfRelease, libCF, "CFRelease")
 		purego.RegisterLibFunc(&cgEventCreateKeyboardEvent, libCG, "CGEventCreateKeyboardEvent")
 		purego.RegisterLibFunc(&cgEventSetFlags, libCG, "CGEventSetFlags")
 		purego.RegisterLibFunc(&cgEventPost, libCG, "CGEventPost")
@@ -301,7 +303,7 @@ func PromptAccessibility() {
 	})
 }
 
-// PasteKeystroke posts Command-V to the frontmost application.
+// PasteKeystroke 成对创建并释放粘贴事件，避免只发送按下事件
 func PasteKeystroke() error {
 	if !AccessibilityTrusted() {
 		return errors.New("accessibility permission is required to paste automatically")
@@ -311,12 +313,15 @@ func PasteKeystroke() error {
 	if down == 0 {
 		return errors.New("could not create the paste event")
 	}
-	cgEventSetFlags(down, cgFlagCommand)
-	cgEventPost(cgHIDEventTap, down)
+	defer cfRelease(down)
 	up := cgEventCreateKeyboardEvent(0, keyCodeV, false)
-	if up != 0 {
-		cgEventSetFlags(up, cgFlagCommand)
-		cgEventPost(cgHIDEventTap, up)
+	if up == 0 {
+		return errors.New("could not create the paste release event")
 	}
+	defer cfRelease(up)
+	cgEventSetFlags(down, cgFlagCommand)
+	cgEventSetFlags(up, cgFlagCommand)
+	cgEventPost(cgHIDEventTap, down)
+	cgEventPost(cgHIDEventTap, up)
 	return nil
 }

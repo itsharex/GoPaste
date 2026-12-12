@@ -18,8 +18,10 @@ import (
 func TestWatcherCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	w := New(nil, nil, func() bool { return true }, nil)
+	w := New(nil, nil, nil)
 	done := w.Start(ctx)
+	w.SetPaused(true)
+	w.SetPaused(false)
 	if w.Start(ctx) != done {
 		t.Fatal("重复启动创建了新的采集线程")
 	}
@@ -38,7 +40,7 @@ func TestCapturePNG(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	w := New(st, nil, nil, nil)
+	w := New(st, nil, nil)
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 5, 3))); err != nil {
 		t.Fatal(err)
@@ -93,6 +95,24 @@ func TestBuildPreservesText(t *testing.T) {
 		}
 		if tc.kind == types.KindText && rec.URL != "" {
 			t.Fatalf("为普通文本 %q 补全了链接：%q", tc.text, rec.URL)
+		}
+	}
+}
+
+// TestBuildMarkdown 验证纯 Markdown 采集与多格式时的纯文本优先级
+func TestBuildMarkdown(t *testing.T) {
+	w := &Watcher{}
+	md := transfer.Bytes(transfer.Markdown, []byte("# 标题"))
+	for _, tc := range []struct {
+		item transfer.Item
+		want string
+	}{
+		{transfer.NewItem(md), "# 标题"},
+		{transfer.NewItem(md, transfer.Bytes(transfer.Text, []byte("标题"))), "标题"},
+	} {
+		r, _, err := w.build(transfer.New(tc.item))
+		if err != nil || r == nil || r.Text != tc.want {
+			t.Fatalf("Markdown 采集异常 %v %v", r, err)
 		}
 	}
 }

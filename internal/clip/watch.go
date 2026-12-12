@@ -30,7 +30,9 @@ type Watcher struct {
 	st       *store.Store
 	onChange func(*types.Record)
 	onError  func(error)
-	isPaused func() bool
+	// ticker 在暂停时停止，恢复时从新的剪贴板基线开始轮询
+	ticker *time.Ticker
+	paused bool
 
 	mu    sync.Mutex
 	last  int64
@@ -40,8 +42,8 @@ type Watcher struct {
 }
 
 // New 创建剪贴板采集器并在轮询线程回调记录变化或保存错误
-func New(st *store.Store, onChange func(*types.Record), isPaused func() bool, onError func(error)) *Watcher {
-	return &Watcher{st: st, onChange: onChange, isPaused: isPaused, onError: onError, icons: map[string][]byte{}}
+func New(st *store.Store, onChange func(*types.Record), onError func(error)) *Watcher {
+	return &Watcher{st: st, onChange: onChange, onError: onError, icons: map[string][]byte{}}
 }
 
 // Start 在主线程初始化来源跟踪，返回取消后轮询结束的信号
@@ -53,16 +55,20 @@ func (w *Watcher) Start(ctx context.Context) <-chan struct{} {
 	}
 	w.done = make(chan struct{})
 	w.last, _ = native.ClipboardSource()
+	w.ticker = time.NewTicker(pollInterval)
+	if w.st != nil && w.st.Settings().Paused {
+		w.paused = true
+		w.ticker.Stop()
+	}
 
 	go func() {
 		defer close(w.done)
-		t := time.NewTicker(pollInterval)
-		defer t.Stop()
+		defer w.ticker.Stop()
 		for ctx.Err() == nil {
 			select {
 			case <-ctx.Done():
 				return
-			case <-t.C:
+			case <-w.ticker.C:
 				w.poll(ctx)
 			}
 		}
@@ -70,29 +76,32 @@ func (w *Watcher) Start(ctx context.Context) <-chan struct{} {
 	return w.done
 }
 
-// Resync 将当前剪贴板变化计数设为采集基线
-func (w *Watcher) Resync() {
+// SetPaused 在主线程同步暂停状态，恢复时跳过暂停期间的剪贴板内容
+func (w *Watcher) SetPaused(paused bool) {
 	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.paused == paused || w.ticker == nil {
+		return
+	}
+	w.paused = paused
+	if paused {
+		w.ticker.Stop()
+		return
+	}
 	w.last = native.ChangeCount()
-	w.mu.Unlock()
+	w.ticker.Reset(pollInterval)
 }
 
-// poll 检测剪贴板变化并回调采集结果或保存错误
+// poll 仅在变化时读取内容与设置，空闲轮询无需复制排除规则
 func (w *Watcher) poll(ctx context.Context) {
-	if w.isPaused != nil && w.isPaused() {
-		w.Resync()
-		return
-	}
 	change := native.ChangeCount()
 	w.mu.Lock()
-	same := change == w.last
-	if !same {
-		w.last = change
-	}
-	w.mu.Unlock()
-	if same {
+	if w.paused || change == w.last {
+		w.mu.Unlock()
 		return
 	}
+	w.last = change
+	w.mu.Unlock()
 	rec, err := w.captureClipboard(ctx, change)
 	if ctx.Err() != nil {
 		return
@@ -126,7 +135,8 @@ func (w *Watcher) captureClipboard(ctx context.Context, change int64) (*types.Re
 		}
 		app = source
 		formats := mygo.Clipboard.Formats()
-		if excludedClipboard(formats, app, w.st.Settings()) {
+		settings := w.st.Settings()
+		if settings.Paused || excludedClipboard(formats, app, settings) {
 			return
 		}
 		if containsFormat(formats, transfer.FileList) {
@@ -154,7 +164,7 @@ func (w *Watcher) captureClipboard(ctx context.Context, change int64) (*types.Re
 // capture 应用排除规则、校验 PNG 并保存原始内容与来源图标
 func (w *Watcher) capture(data transfer.Data, app native.App) (*types.Record, error) {
 	settings := w.st.Settings()
-	if excludedClipboard(data.Formats(), app, settings) {
+	if settings.Paused || excludedClipboard(data.Formats(), app, settings) {
 		return nil, nil
 	}
 	rec, image, err := w.build(data)
@@ -232,7 +242,12 @@ func (w *Watcher) build(data transfer.Data) (*types.Record, []byte, error) {
 		}
 	}
 	if hasText {
-		if b, err := data.Read(transfer.Text); err == nil {
+		// 同时提供两种格式时保留来源应用给出的纯文本
+		format := transfer.Text
+		if !containsFormat(formats, transfer.Text) {
+			format = transfer.Markdown
+		}
+		if b, err := data.Read(format); err == nil {
 			text = string(b)
 		}
 	}

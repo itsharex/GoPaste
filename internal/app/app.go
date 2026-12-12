@@ -254,8 +254,6 @@ func (a *App) ready() {
 			a.queueLinkPreview(rec.ID, rec.URL)
 		}
 		a.refresh()
-	}, func() bool {
-		return st.Settings().Paused
 	}, func(err error) {
 		a.win.Update(func() {
 			if a.ctx.Err() == nil {
@@ -662,6 +660,9 @@ func (a *App) setSetting(fn func(*types.Settings)) {
 		a.stopLinkPreviews()
 	} else if next.LinkPreview && !prev.LinkPreview {
 		a.scheduleLinkPreviews()
+	}
+	if next.Paused != prev.Paused && a.watch != nil {
+		a.watch.SetPaused(next.Paused)
 	}
 	if next.Paused != prev.Paused || next.Hotkey != prev.Hotkey {
 		a.refreshTray()

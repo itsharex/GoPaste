@@ -216,9 +216,6 @@ func (a *App) settingsHistory(p palette) {
 				ui.Watch(func() bool { a.preferences.Get(); return a.settings.Paused }, func(v, _ bool) { paused.Set(v) })
 				a.themeSwitch(paused).Label(locales.PauseRecording()).OnChange(func() {
 					a.setSetting(func(s *types.Settings) { s.Paused = paused.Peek() })
-					if !paused.Peek() && a.watch != nil {
-						a.watch.Resync()
-					}
 				})
 			})
 		})

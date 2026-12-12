@@ -52,7 +52,7 @@ func TestCaptureAfterOwnWrite(t *testing.T) {
 	if err := st.SetSettings(settings); err != nil {
 		t.Fatal(err)
 	}
-	w := New(st, nil, nil, nil)
+	w := New(st, nil, nil)
 	app := native.App{ID: "com.example.editor", Name: "编辑器"}
 	data := transfer.TextData("连续复制内容")
 	if rec, err := w.capture(markOwnClipboard(data), app); err != nil || rec != nil {

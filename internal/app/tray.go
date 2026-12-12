@@ -48,9 +48,6 @@ func (a *App) refreshTray() {
 			Click: func(it *mygo.MenuItem, _ *mygo.Window) {
 				paused := it.Checked
 				a.setSetting(func(s *types.Settings) { s.Paused = paused })
-				if !paused && a.watch != nil {
-					a.watch.Resync()
-				}
 			}},
 		mygo.Separator(),
 		{Label: locales.ClearHistory(), Click: func(*mygo.MenuItem, *mygo.Window) {

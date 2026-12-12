@@ -108,9 +108,6 @@ func (a *App) settingsButton(p palette) {
 		})
 		m.Item(locales.PauseRecording()).Checked(a.settings.Paused).OnClick(func() {
 			a.setSetting(func(s *types.Settings) { s.Paused = !s.Paused })
-			if !a.settings.Paused && a.watch != nil {
-				a.watch.Resync()
-			}
 		})
 	})
 }

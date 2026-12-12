@@ -32,7 +32,6 @@ var (
 	bitmapContextCreate  func(unsafe.Pointer, int, int, int, int, uintptr, uint32) uintptr
 	contextDrawImage     func(uintptr, imageRect, uintptr)
 	contextRelease       func(uintptr)
-	cfRelease            func(uintptr)
 	imageIOKeys          [4]uintptr
 	cfFalse              uintptr
 )
@@ -52,7 +51,6 @@ func loadImageIO() {
 		purego.RegisterLibFunc(&bitmapContextCreate, libCG, "CGBitmapContextCreate")
 		purego.RegisterLibFunc(&contextDrawImage, libCG, "CGContextDrawImage")
 		purego.RegisterLibFunc(&contextRelease, libCG, "CGContextRelease")
-		purego.RegisterLibFunc(&cfRelease, libCF, "CFRelease")
 		for i, name := range []string{"kCGImageSourceShouldCache", "kCGImageSourceCreateThumbnailFromImageAlways", "kCGImageSourceCreateThumbnailWithTransform", "kCGImageSourceThumbnailMaxPixelSize"} {
 			imageIOKeys[i] = mustObjectConstant(lib, name)
 		}
