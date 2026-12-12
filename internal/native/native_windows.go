@@ -22,6 +22,7 @@ var (
 	user32   = syscall.NewLazyDLL("user32.dll")
 	kernel32 = syscall.NewLazyDLL("kernel32.dll")
 
+	procGetForegroundWindow        = user32.NewProc("GetForegroundWindow")
 	procGetClipboardSequenceNumber = user32.NewProc("GetClipboardSequenceNumber")
 	procGetClipboardOwner          = user32.NewProc("GetClipboardOwner")
 	procGetWindowThreadProcessID   = user32.NewProc("GetWindowThreadProcessId")
@@ -84,6 +85,12 @@ func AccessibilityTrusted() bool { return true }
 
 // PromptAccessibility does nothing on Windows.
 func PromptAccessibility() {}
+
+// PasteTarget 获取前台窗口句柄，避免焦点改变时向其他窗口发送粘贴
+func PasteTarget() uintptr {
+	hwnd, _, _ := procGetForegroundWindow.Call()
+	return hwnd
+}
 
 // PasteKeystroke posts Ctrl-V to the foreground window.
 func PasteKeystroke() error {

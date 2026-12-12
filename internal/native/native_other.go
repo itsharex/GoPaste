@@ -24,5 +24,8 @@ func AccessibilityTrusted() bool { return true }
 // PromptAccessibility does nothing here.
 func PromptAccessibility() {}
 
+// PasteTarget 当前平台没有可用的自动粘贴目标
+func PasteTarget() uintptr { return 0 }
+
 // PasteKeystroke is not implemented on this platform.
 func PasteKeystroke() error { return errors.New("automatic paste is not supported on this platform") }

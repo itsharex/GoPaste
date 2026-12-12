@@ -91,6 +91,9 @@ type App struct {
 	stripOffset *ui.Signal[float32]
 	// pasteAnchor 只跟随当前选中项或预览的屏幕位置
 	pasteAnchor ui.Element
+	// pasteTarget 在呼出面板前记录原应用，重新呼出时取消尚未发送的粘贴
+	pasteTarget  uintptr
+	pendingPaste *pasteRequest
 	// hidden 在收起时卸载面板，避免保留图片和记录
 	hidden *ui.Signal[bool]
 	// preferences 通知依赖偏好的视图重新读取持久化设置
@@ -600,6 +603,8 @@ func (a *App) show() {
 		a.hide()
 		return
 	}
+	a.pendingPaste = nil
+	a.pasteTarget = native.PasteTarget()
 	a.hidden.Set(false)
 	a.reload()
 	a.preview.Set(false)

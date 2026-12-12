@@ -204,3 +204,26 @@ func TestPanelDirectionKeys(t *testing.T) {
 		t.Fatal("退出搜索框后，左右键未能选择筛选结果")
 	}
 }
+
+// TestPasteReady 验证等待期间切换窗口、覆盖剪贴板或重新呼出面板时不发送粘贴
+func TestPasteReady(t *testing.T) {
+	a := NewApp()
+	defer a.cancel()
+	req := &pasteRequest{target: 11, change: 30}
+	a.pendingPaste = req
+	if a.pasteReady(req, 11, 30) {
+		t.Fatal("面板仍显示时允许自动粘贴")
+	}
+	a.hide()
+	if !a.pasteReady(req, 11, 30) || a.pasteReady(req, 22, 30) || a.pasteReady(req, 11, 31) {
+		t.Fatal("未正确核对焦点与剪贴板")
+	}
+	a.pendingPaste = &pasteRequest{target: 11, change: 30}
+	if a.pasteReady(req, 11, 30) {
+		t.Fatal("未取消上一轮粘贴")
+	}
+	a.cancel()
+	if a.pasteReady(a.pendingPaste, 11, 30) {
+		t.Fatal("退出后仍允许粘贴")
+	}
+}

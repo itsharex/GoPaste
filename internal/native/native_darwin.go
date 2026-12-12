@@ -303,6 +303,18 @@ func PromptAccessibility() {
 	})
 }
 
+// PasteTarget 在主线程获取前台应用的进程标识，供面板收起后核对粘贴目标
+func PasteTarget() uintptr {
+	var pid uintptr
+	withPool(func() {
+		app := send(send(class("NSWorkspace"), "sharedWorkspace"), "frontmostApplication")
+		if app != 0 && app != send(class("NSRunningApplication"), "currentApplication") {
+			pid = uintptr(sendInt(app, "processIdentifier"))
+		}
+	})
+	return pid
+}
+
 // PasteKeystroke 成对创建并释放粘贴事件，避免只发送按下事件
 func PasteKeystroke() error {
 	if !AccessibilityTrusted() {

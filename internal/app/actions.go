@@ -155,7 +155,18 @@ func (a *App) paste(rec *types.Record, plain bool) {
 	a.pasteData(rec.ID, data)
 }
 
-// pasteData 写入剪贴板并执行自动粘贴、记录排序与搜索重置
+// pasteRequest 绑定本次系统剪贴板写入与呼出面板前的目标
+type pasteRequest struct {
+	target uintptr
+	change int64
+}
+
+// pasteReady 拒绝过期操作、剪贴板被覆盖或目标已改变的粘贴
+func (a *App) pasteReady(req *pasteRequest, target uintptr, change int64) bool {
+	return a.ctx.Err() == nil && a.pendingPaste == req && a.hidden.Peek() && req.target != 0 && req.target == target && req.change == change
+}
+
+// pasteData 写入剪贴板并在主线程之外等待原应用恢复焦点
 func (a *App) pasteData(recordID string, data transfer.Data) {
 	if err := clip.Write(a.win, data); err != nil {
 		a.toast(err.Error())
@@ -166,8 +177,30 @@ func (a *App) pasteData(recordID string, data transfer.Data) {
 		native.PromptAccessibility()
 		return
 	}
+	req := &pasteRequest{target: a.pasteTarget, change: native.ChangeCount()}
+	a.pendingPaste = req
 	a.hide()
-	time.Sleep(70 * time.Millisecond)
+	time.AfterFunc(70*time.Millisecond, func() {
+		if a.ctx.Err() != nil {
+			return
+		}
+		a.post(func() {
+			if a.ctx.Err() != nil || a.pendingPaste != req {
+				return
+			}
+			ready := a.pasteReady(req, native.PasteTarget(), native.ChangeCount())
+			a.pendingPaste = nil
+			if !ready {
+				a.toast(locales.AutoPasteFailed())
+				return
+			}
+			a.finishPaste(recordID)
+		})
+	})
+}
+
+// finishPaste 仅在成功发送按键后重置搜索和调整历史顺序
+func (a *App) finishPaste(recordID string) {
 	if err := native.PasteKeystroke(); err != nil {
 		a.toast(locales.AutoPasteFailed())
 		return
