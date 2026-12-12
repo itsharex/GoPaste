@@ -80,6 +80,8 @@ type App struct {
 	form *ui.Signal[int]
 	// placing 标记程序正在设置窗口位置与尺寸
 	placing bool
+	// pendingResize 合并连续的窗口尺寸变化，隐藏或退出前保存最后一次
+	pendingResize *windowResize
 
 	// search 和 list 只引用当前挂载的搜索框与虚拟列表
 	search            ui.Element
@@ -287,6 +289,7 @@ func (a *App) ready() {
 
 // shutdown 通知后台任务退出并释放窗口与存储资源
 func (a *App) shutdown() {
+	a.flushResize()
 	a.cancel()
 	a.releaseImages()
 	if a.tray != nil {
@@ -502,7 +505,13 @@ func (a *App) windowBounds(pt mygo.Point, area mygo.Rectangle, current *mygo.Rec
 	return mygo.Rectangle{X: x, Y: y, Width: w, Height: h}
 }
 
-// resize 保存用户调整后的尺寸并保持长条底部贴合屏幕工作区
+// windowResize 保存一次尚未写入的用户缩放结果
+type windowResize struct {
+	timer               *time.Timer
+	form, width, height int
+}
+
+// resize 即时保持长条底部贴合工作区，静止后统一保存尺寸
 func (a *App) resize() {
 	if a.placing {
 		return
@@ -518,14 +527,50 @@ func (a *App) resize() {
 		if a.preview.Peek() {
 			h -= barPreview
 		}
-		if h != a.settings.BarHeight {
-			a.setSetting(func(s *types.Settings) { s.BarHeight = h })
-		}
-	} else if bounds.Width != a.settings.PanelWidth || bounds.Height != a.settings.PanelHeight {
-		a.setSetting(func(s *types.Settings) {
-			s.PanelWidth, s.PanelHeight = bounds.Width, bounds.Height
-		})
+		a.queueResize(formBar, 0, h)
+	} else {
+		a.queueResize(formPanel, bounds.Width, bounds.Height)
 	}
+}
+
+// queueResize 取消前一次定时保存，拖回原始尺寸时无需写库
+func (a *App) queueResize(form, width, height int) {
+	if prev := a.pendingResize; prev != nil {
+		prev.timer.Stop()
+		a.pendingResize = nil
+	}
+	if form == formBar && height == a.settings.BarHeight || form == formPanel && width == a.settings.PanelWidth && height == a.settings.PanelHeight {
+		return
+	}
+	size := &windowResize{form: form, width: width, height: height}
+	a.pendingResize = size
+	size.timer = time.AfterFunc(180*time.Millisecond, func() {
+		if a.ctx.Err() != nil {
+			return
+		}
+		a.post(func() {
+			if a.ctx.Err() == nil && a.pendingResize == size {
+				a.flushResize()
+			}
+		})
+	})
+}
+
+// flushResize 在主线程使用最新偏好提交尺寸，避免覆盖拖动期间修改的设置
+func (a *App) flushResize() {
+	size := a.pendingResize
+	if size == nil {
+		return
+	}
+	size.timer.Stop()
+	a.pendingResize = nil
+	a.setSetting(func(s *types.Settings) {
+		if size.form == formBar {
+			s.BarHeight = size.height
+		} else {
+			s.PanelWidth, s.PanelHeight = size.width, size.height
+		}
+	})
 }
 
 // clampInt 将整数限制在指定范围内
@@ -575,6 +620,7 @@ func (a *App) hide() {
 	if a.choosingPasteFolder.Peek() {
 		return
 	}
+	a.flushResize()
 	a.hidden.Set(true)
 	a.stopSearch()
 	a.hintOpen.Set(false)
@@ -607,11 +653,14 @@ func (a *App) setForm(form int) {
 	if form == a.form.Peek() {
 		return
 	}
+	a.flushResize()
+	if err := a.setSetting(func(s *types.Settings) { s.Form = form }); err != nil {
+		return
+	}
 	a.preview.Set(false)
 	a.form.Set(form)
 	a.detail.Set(nil)
 	a.releasePreview()
-	a.setSetting(func(s *types.Settings) { s.Form = form })
 	if a.win != nil {
 		a.place(true)
 	}
@@ -621,7 +670,7 @@ func (a *App) setForm(form int) {
 // ---- settings ----
 
 // setSetting 保存偏好并应用快捷键、启动项与记录行为
-func (a *App) setSetting(fn func(*types.Settings)) {
+func (a *App) setSetting(fn func(*types.Settings)) error {
 	prev := a.settings
 	next := prev
 	fn(&next)
@@ -631,24 +680,34 @@ func (a *App) setSetting(fn func(*types.Settings)) {
 	if next.Hotkey == "" {
 		next.Hotkey = types.DefaultHotkey
 	}
-	if next.Hotkey != prev.Hotkey {
+	// 保存成功前保留旧快捷键，写入失败时只撤销本次注册
+	changed := next.Hotkey != prev.Hotkey
+	if changed {
 		if err := a.registerHotkey(next.Hotkey); err != nil {
 			a.shortcutError.Set(err.Error())
-			return
+			return err
 		}
+	}
+	if a.st != nil {
+		if err := a.st.SetSettings(next); err != nil {
+			if changed && next.Hotkey != a.hotkey {
+				mygo.GlobalShortcut.Unregister(next.Hotkey)
+			}
+			a.storageError(err)
+			return err
+		}
+		next = a.st.Settings()
+	}
+	if changed {
+		if a.hotkey != "" && a.hotkey != next.Hotkey {
+			mygo.GlobalShortcut.Unregister(a.hotkey)
+		}
+		a.hotkey = next.Hotkey
 	}
 	a.settings = next
 	a.filterValid = false
-	if a.st != nil {
-		err := a.st.SetSettings(next)
-		a.settings = a.st.Settings()
-		if a.settings.MaxRecords != prev.MaxRecords || a.settings.RetentionDays != prev.RetentionDays || a.settings.HistoryLimitMiB != prev.HistoryLimitMiB {
-			a.reload()
-		}
-		if err != nil {
-			a.storageError(err)
-			return
-		}
+	if a.st != nil && (next.MaxRecords != prev.MaxRecords || next.RetentionDays != prev.RetentionDays || next.HistoryLimitMiB != prev.HistoryLimitMiB) {
+		a.refreshHistory()
 	}
 	if next.LaunchAtLogin != prev.LaunchAtLogin {
 		if err := mygo.App.SetOpenAtLogin(next.LaunchAtLogin); err != nil {
@@ -667,14 +726,20 @@ func (a *App) setSetting(fn func(*types.Settings)) {
 		a.refreshTray()
 	}
 	a.preferences.Set(a.preferences.Peek() + 1)
+	return nil
 }
 
 // applyHotkey 注册设置中的全局呼出快捷键
 func (a *App) applyHotkey() error {
-	return a.registerHotkey(a.hotkeyAccel())
+	acc := a.hotkeyAccel()
+	if err := a.registerHotkey(acc); err != nil {
+		return err
+	}
+	a.hotkey = acc
+	return nil
 }
 
-// registerHotkey 注册新的呼出快捷键，成功后再释放原有按键
+// registerHotkey 尝试注册新的呼出快捷键，原有按键留待保存成功后释放
 func (a *App) registerHotkey(acc string) error {
 	if acc == a.hotkey && mygo.GlobalShortcut.IsRegistered(acc) {
 		return nil
@@ -682,10 +747,6 @@ func (a *App) registerHotkey(acc string) error {
 	if err := mygo.GlobalShortcut.Register(acc, a.toggle); err != nil {
 		return fmt.Errorf("%s", locales.ShortcutOccupied(prettyHotkey(acc)))
 	}
-	if a.hotkey != "" && a.hotkey != acc {
-		mygo.GlobalShortcut.Unregister(a.hotkey)
-	}
-	a.hotkey = acc
 	return nil
 }
 

@@ -106,7 +106,7 @@ func (a *App) saveTab(tab types.Tab, name string) error {
 	if creating {
 		tab.ID = store.NewID()
 	}
-	a.setSetting(func(s *types.Settings) {
+	if err := a.setSetting(func(s *types.Settings) {
 		s.CustomTabs = slices.Clone(s.CustomTabs)
 		if creating {
 			s.CustomTabs = append(s.CustomTabs, tab)
@@ -118,7 +118,9 @@ func (a *App) saveTab(tab types.Tab, name string) error {
 				}
 			}
 		}
-	})
+	}); err != nil {
+		return err
+	}
 	if creating {
 		a.tab.Set(len(a.tabs()) - 1)
 		a.query.Set("")

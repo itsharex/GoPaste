@@ -147,7 +147,9 @@ func (a *App) settingSwitch(p palette, title, desc string, field func(*types.Set
 		on := ui.NewSignal(*field(&a.settings))
 		ui.Watch(func() bool { a.preferences.Get(); return *field(&a.settings) }, func(v, _ bool) { on.Set(v) })
 		a.themeSwitch(on).Label(title).OnChange(func() {
-			a.setSetting(func(s *types.Settings) { *field(s) = on.Peek() })
+			if err := a.setSetting(func(s *types.Settings) { *field(s) = on.Peek() }); err != nil {
+				on.Set(*field(&a.settings))
+			}
 		})
 	})
 }
@@ -215,7 +217,9 @@ func (a *App) settingsHistory(p palette) {
 				paused := ui.NewSignal(a.settings.Paused)
 				ui.Watch(func() bool { a.preferences.Get(); return a.settings.Paused }, func(v, _ bool) { paused.Set(v) })
 				a.themeSwitch(paused).Label(locales.PauseRecording()).OnChange(func() {
-					a.setSetting(func(s *types.Settings) { s.Paused = paused.Peek() })
+					if err := a.setSetting(func(s *types.Settings) { s.Paused = paused.Peek() }); err != nil {
+						paused.Set(a.settings.Paused)
+					}
 				})
 			})
 		})

@@ -100,7 +100,7 @@ func (a *App) setShortcut(id, acc string) error {
 		}
 	}
 	a.shortcutError.Set("")
-	a.setSetting(func(s *types.Settings) {
+	return a.setSetting(func(s *types.Settings) {
 		if id == "toggle" {
 			s.Hotkey = acc
 			return
@@ -111,10 +111,6 @@ func (a *App) setShortcut(id, acc string) error {
 		}
 		s.Shortcuts[id] = acc
 	})
-	if a.shortcutError.Peek() != "" {
-		return fmt.Errorf("%s", a.shortcutError.Peek())
-	}
-	return nil
 }
 
 // settingsShortcuts 显示快捷键录制、冲突提示与恢复默认入口
