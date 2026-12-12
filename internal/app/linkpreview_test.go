@@ -188,15 +188,22 @@ func TestLinkPreviewShutdown(t *testing.T) {
 	}
 }
 
-// TestLinkPreviewDiscardedResults 验证重复任务不发请求且删除或关闭后下载结果不会产生孤立文件
+// TestLinkPreviewDiscardedResults 验证重复任务不发请求且编辑、删除或关闭后不提交旧预览
 func TestLinkPreviewDiscardedResults(t *testing.T) {
-	for _, action := range []string{"delete", "close"} {
+	for _, action := range []string{"edit", "change-url", "delete", "close"} {
 		t.Run(action, func(t *testing.T) {
 			var pages, images atomic.Int32
 			entered := make(chan struct{})
 			gate := make(chan struct{})
+			done := make(chan struct{})
 			var release sync.Once
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/revised" {
+					// 让旧请求先返回，验证它不会抢先写入新地址的预览
+					<-done
+					fmt.Fprint(w, "<title>Revised</title>")
+					return
+				}
 				if r.URL.Path == "/image" {
 					if images.Add(1) == 1 {
 						close(entered)
@@ -219,7 +226,6 @@ func TestLinkPreviewDiscardedResults(t *testing.T) {
 			a := NewApp()
 			a.st = st
 			r, _ := st.Add(&types.Record{Kind: types.KindLink, URL: server.URL})
-			done := make(chan struct{})
 			go func() {
 				a.fetchPreview(r.ID, r.URL)
 				close(done)
@@ -230,18 +236,41 @@ func TestLinkPreviewDiscardedResults(t *testing.T) {
 				t.Fatal("预览图片请求未开始")
 			}
 			a.fetchPreview(r.ID, r.URL)
-			if action == "delete" {
+			switch action {
+			case "edit", "change-url":
+				a.editText(r)
+				text := "普通文本"
+				if action == "change-url" {
+					text = server.URL + "/revised"
+				}
+				a.prompt.Peek().draft.plain.Set(text)
+				a.acceptPrompt()
+			case "delete":
 				if !st.Delete(r.ID) {
 					t.Fatal("删除记录失败")
 				}
-			} else if err := st.Close(); err != nil {
-				t.Fatal(err)
+			case "close":
+				if err := st.Close(); err != nil {
+					t.Fatal(err)
+				}
 			}
 			release.Do(func() { close(gate) })
 			select {
 			case <-done:
 			case <-time.After(3 * time.Second):
 				t.Fatal("预览任务未结束")
+			}
+			if action == "change-url" {
+				a.previews.wg.Wait()
+				got, ok := st.Get(r.ID)
+				if !ok || got.URL != server.URL+"/revised" || got.Title != "Revised" || got.PreviewState != "done" {
+					t.Fatalf("新地址的预览丢失或被旧请求覆盖：%+v", got)
+				}
+			} else if action == "edit" {
+				got, ok := st.Get(r.ID)
+				if !ok || got.Kind != types.KindText || got.URL != "" || got.Title != "" || got.PreviewState != "" || got.PreviewImage != "" {
+					t.Fatalf("过期预览覆盖了编辑后的文本：%+v", got)
+				}
 			}
 			entries, err := os.ReadDir(st.BlobDir())
 			if err != nil || len(entries) != 0 || pages.Load() != 1 || images.Load() != 1 {

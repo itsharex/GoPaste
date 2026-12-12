@@ -17,11 +17,14 @@ import (
 type previewQueue struct {
 	mu      sync.Mutex
 	pending map[string]string
-	// running 保存本轮已经领取的任务，关闭预览时统一取消
-	running map[string]*previewJob
+	// running 按记录和地址区分在途请求，编辑链接后新地址可立即排队
+	running map[previewKey]*previewJob
 	active  int
 	wg      sync.WaitGroup
 }
+
+// previewKey 将预览任务绑定到请求时的链接地址
+type previewKey struct{ id, url string }
 
 // previewJob 标识单次在途请求，防止过期任务清理重新开启后的任务
 type previewJob struct{ cancel context.CancelFunc }
@@ -60,7 +63,7 @@ func (a *App) queueLinkPreview(id, url string) {
 	q := &a.previews
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if a.ctx.Err() != nil || q.running[id] != nil {
+	if a.ctx.Err() != nil || q.running[previewKey{id, url}] != nil {
 		return
 	}
 	q.pending[id] = url
@@ -93,20 +96,21 @@ func (a *App) runLinkPreviews() {
 // fetchPreview 仅在内存中标记下载中的链接，取消或退出时无需还原数据库
 func (a *App) fetchPreview(id, url string) {
 	q := &a.previews
+	key := previewKey{id, url}
 	q.mu.Lock()
-	if q.running[id] != nil || a.ctx.Err() != nil {
+	if q.running[key] != nil || a.ctx.Err() != nil {
 		q.mu.Unlock()
 		return
 	}
 	task, stop := context.WithCancel(a.ctx)
 	job := &previewJob{cancel: stop}
-	q.running[id] = job
+	q.running[key] = job
 	q.mu.Unlock()
 	defer func() {
 		stop()
 		q.mu.Lock()
-		if q.running[id] == job {
-			delete(q.running, id)
+		if q.running[key] == job {
+			delete(q.running, key)
 		}
 		q.mu.Unlock()
 	}()
@@ -120,7 +124,7 @@ func (a *App) fetchPreview(id, url string) {
 		return
 	}
 	if err != nil {
-		_, _, err = a.st.CompleteLinkPreview(task, id, nil, "", func(r *types.Record) { r.PreviewState = "failed" })
+		_, _, err = a.st.CompleteLinkPreview(task, id, url, nil, "", func(r *types.Record) { r.PreviewState = "failed" })
 		if err != nil && !errors.Is(err, fs.ErrClosed) {
 			log.Print("saving failed preview: ", err)
 		}
@@ -143,12 +147,12 @@ func (a *App) fetchPreview(id, url string) {
 		}
 		r.PreviewState = "done"
 	}
-	_, saved, err := a.st.CompleteLinkPreview(task, id, image, ext, apply)
+	_, saved, err := a.st.CompleteLinkPreview(task, id, url, image, ext, apply)
 	if len(image) > 0 && errors.Is(err, store.ErrHistoryLimit) {
-		_, saved, err = a.st.CompleteLinkPreview(task, id, nil, "", apply)
+		_, saved, err = a.st.CompleteLinkPreview(task, id, url, nil, "", apply)
 	}
 	if errors.Is(err, store.ErrHistoryLimit) {
-		_, saved, err = a.st.CompleteLinkPreview(task, id, nil, "", func(r *types.Record) { r.PreviewState = "failed" })
+		_, saved, err = a.st.CompleteLinkPreview(task, id, url, nil, "", func(r *types.Record) { r.PreviewState = "failed" })
 	}
 	if err != nil && !errors.Is(err, fs.ErrClosed) {
 		log.Print("saving link preview: ", err)

@@ -427,7 +427,7 @@ func (s *Store) Update(id string, fn func(*types.Record)) (*types.Record, bool) 
 func (s *Store) UpdatePreview(id string, data []byte, ext string, fn func(*types.Record)) (*types.Record, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.updatePreviewLocked(id, data, ext, fn)
+	return s.updatePreviewLocked(id, "", data, ext, fn)
 }
 
 // CanFetchPreview 在开始网络请求前检查链接是否仍需要预览
@@ -443,18 +443,18 @@ func (s *Store) pendingPreviewLocked(id string) bool {
 	return !s.closed && s.settings.LinkPreview && r != nil && r.Kind == types.KindLink && r.PreviewState == ""
 }
 
-// CompleteLinkPreview 在同一把写锁下检查任务与设置，拒绝关闭开关后才到达的结果
-func (s *Store) CompleteLinkPreview(ctx context.Context, id string, data []byte, ext string, fn func(*types.Record)) (*types.Record, bool, error) {
+// CompleteLinkPreview 在同一把写锁下检查任务、设置和链接地址，拒绝已取消或地址已变的预览
+func (s *Store) CompleteLinkPreview(ctx context.Context, id, url string, data []byte, ext string, fn func(*types.Record)) (*types.Record, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if ctx.Err() != nil || !s.pendingPreviewLocked(id) {
 		return nil, false, nil
 	}
-	return s.updatePreviewLocked(id, data, ext, fn)
+	return s.updatePreviewLocked(id, url, data, ext, fn)
 }
 
-// updatePreviewLocked 在写锁内应用记录修改并提交预览资源与容量清理
-func (s *Store) updatePreviewLocked(id string, data []byte, ext string, fn func(*types.Record)) (*types.Record, bool, error) {
+// updatePreviewLocked 提交记录修改、去重指纹和预览资源，指定请求地址时先核对原记录
+func (s *Store) updatePreviewLocked(id, url string, data []byte, ext string, fn func(*types.Record)) (*types.Record, bool, error) {
 	if s.closed {
 		return nil, false, fs.ErrClosed
 	}
@@ -462,11 +462,15 @@ func (s *Store) updatePreviewLocked(id string, data []byte, ext string, fn func(
 	if err != nil {
 		return nil, false, err
 	}
-	if old == nil {
+	if old == nil || url != "" && old.URL != url {
 		return nil, false, nil
 	}
 	rec := cloneRecord(old)
 	fn(rec)
+	edited := rec.Text != old.Text || rec.HTML != old.HTML
+	if edited {
+		rec.Hash = recordHash(rec)
+	}
 	pending := map[string]int64{}
 	if len(data) > 0 {
 		rec.PreviewImage = blobName(data, ext)
@@ -494,6 +498,10 @@ func (s *Store) updatePreviewLocked(id string, data []byte, ext string, fn func(
 		}
 	}
 	kept, err := s.pruneLocked(next)
+	// 容量不足时保留原文，避免保存编辑的同时裁掉这条历史
+	if err == nil && edited && !slices.Contains(kept, row.record) {
+		err = ErrHistoryLimit
+	}
 	if err == nil {
 		err = s.commitLocked(kept, &row)
 	}

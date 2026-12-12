@@ -234,12 +234,15 @@ func (a *App) previewBody(p palette, r *types.Record) {
 	}
 }
 
-// previewFoot 显示预览记录的粘贴与删除入口
+// previewFoot 显示预览记录的粘贴、文本编辑与删除入口
 func (a *App) previewFoot(p palette, r *types.Record) {
 	ui.Row().Style(style.Padding(8, 12), style.Gap(7), style.Align(style.Center), style.BorderColor(p.hair), style.BorderWidth(1, 0, 0, 0)).Children(func() {
 		a.themePrimaryButton(locales.Paste()).OnClick(func() {
 			a.later(func() { a.paste(r, false) })
 		})
+		if editableText(r) {
+			a.themeButton(locales.EditText()).OnClick(func() { a.editText(r) })
+		}
 		ui.Spacer()
 		a.iconButton(p, icoTrash, locales.DeleteRecord(), func() { a.later(func() { a.remove(r) }) }).Style(style.TextColor(p.danger))
 	})

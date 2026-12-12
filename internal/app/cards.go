@@ -290,13 +290,18 @@ func barBody(a *App, r *types.Record, p palette) {
 
 // ---- menus ----
 
-// cardMenu 显示记录操作、粘贴格式、普通列表移动入口与自定义快捷键
+// cardMenu 显示粘贴、文本编辑、移动到普通列表及各类型专属操作
 func (a *App) cardMenu(m *ui.Menu, r *types.Record) {
 	m.Item(locales.Paste()).Shortcut(a.shortcutKeys("paste")).OnClick(func() {
 		a.later(func() { a.paste(r, false) })
 	})
 	a.pasteAsMenu(m, r)
 	m.Separator()
+	if editableText(r) {
+		m.Item(locales.EditText()).OnClick(func() {
+			a.later(func() { a.editText(r) })
+		})
+	}
 	m.Submenu(locales.MoveTo(), func(s *ui.Menu) {
 		s.Item(locales.All()).Checked(r.ListID == "").Disabled(r.ListID == "").OnClick(func() {
 			a.later(func() { a.moveToList(r, types.Tab{ID: "all", Name: locales.All()}) })

@@ -172,7 +172,7 @@ func NewApp() *App {
 		ctx:                  ctx,
 		cancel:               cancel,
 		imageScale:           1,
-		previews:             previewQueue{pending: make(map[string]string), running: make(map[string]*previewJob)},
+		previews:             previewQueue{pending: make(map[string]string), running: make(map[previewKey]*previewJob)},
 		settingsPage:         ui.NewSignal("general"),
 		sel:                  ui.NewSignal(0),
 		query:                ui.NewSignal(""),
@@ -413,7 +413,7 @@ func (a *App) recordAt(i int) *types.Record {
 	return ordered[i%pageSize]
 }
 
-// fullRecord 在预览、复制或拖出摘要时读取原始内容
+// fullRecord 在预览、编辑、复制或拖出摘要时读取原始内容
 func (a *App) fullRecord(r *types.Record) *types.Record {
 	if r == nil || !r.Summary {
 		return r
@@ -758,11 +758,15 @@ func (a *App) registerHotkey(acc string) error {
 
 // storageError 显示历史容量或文件保存失败的必要提示
 func (a *App) storageError(err error) {
+	a.toast(storageErrorMessage(err))
+}
+
+// storageErrorMessage 为状态栏和编辑表单提供相同的存储错误提示
+func storageErrorMessage(err error) string {
 	if errors.Is(err, store.ErrHistoryLimit) {
-		a.toast(locales.HistoryStorageLimitReached())
-		return
+		return locales.HistoryStorageLimitReached()
 	}
-	a.toast(locales.SaveHistoryFailed(err.Error()))
+	return locales.SaveHistoryFailed(err.Error())
 }
 
 // toast 显示持续保留的错误与权限提示
