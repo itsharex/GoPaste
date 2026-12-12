@@ -58,11 +58,23 @@ func recordHash(r *types.Record) string {
 	return hex.EncodeToString(h.Sum(nil)[:16])
 }
 
+// recordBlobs 在固定长度的数组内去重，同一资源作为图标与原图时只计一次
+func recordBlobs(r *types.Record) [3]string {
+	names := [3]string{r.Image, r.PreviewImage, r.Source.Icon}
+	if names[2] == names[0] || names[2] == names[1] {
+		names[2] = ""
+	}
+	if names[1] == names[0] {
+		names[1] = ""
+	}
+	return names
+}
+
 // references 汇总记录引用的独立原图、预览图与来源图标
 func references(records []*types.Record) map[string]int64 {
 	refs := make(map[string]int64)
 	for _, r := range records {
-		for _, name := range []string{r.Image, r.PreviewImage, r.Source.Icon} {
+		for _, name := range recordBlobs(r) {
 			if name != "" {
 				refs[name] = 0
 			}
@@ -76,6 +88,9 @@ func (s *Store) blobSizeLocked(name string, pending map[string]int64) (int64, er
 	if n, ok := pending[name]; ok {
 		return n + 1 + int64(s.cipher.blob.Overhead()), nil
 	}
+	if n, ok := s.blobSizes[name]; ok {
+		return n, nil
+	}
 	path := s.BlobPath(name)
 	if path == "" {
 		return 0, errors.New("store: bad blob name")
@@ -87,12 +102,23 @@ func (s *Store) blobSizeLocked(name string, pending map[string]int64) (int64, er
 	if err != nil {
 		return 0, err
 	}
+	s.blobSizes[name] = info.Size()
 	return info.Size(), nil
 }
 
 // protectedLocked 汇总普通列表永久保留的资源
 func protectedLocked(records []*types.Record) map[string]int64 {
-	return references(slices.DeleteFunc(slices.Clone(records), func(r *types.Record) bool { return r.ListID == "" }))
+	protected := make(map[string]int64)
+	for _, r := range records {
+		if r.ListID != "" {
+			for _, name := range recordBlobs(r) {
+				if name != "" {
+					protected[name] = 0
+				}
+			}
+		}
+	}
+	return protected
 }
 
 // admitLocked 在落盘与清理前拒绝自身已超出历史容量的记录
@@ -100,9 +126,15 @@ func (s *Store) admitLocked(rec *types.Record, pending map[string]int64) error {
 	if rec.ListID != "" {
 		return nil
 	}
-	protected := protectedLocked(s.records)
 	total := rec.DatabaseBytes
-	for name := range references([]*types.Record{rec}) {
+	var protected map[string]int64
+	for _, name := range recordBlobs(rec) {
+		if name == "" {
+			continue
+		}
+		if protected == nil {
+			protected = protectedLocked(s.records)
+		}
 		if _, ok := protected[name]; ok {
 			continue
 		}
@@ -121,7 +153,6 @@ func (s *Store) admitLocked(rec *types.Record, pending map[string]int64) error {
 // pruneLocked 按条数、期限、数据库记录与去重资源容量保留最新历史并豁免普通列表
 func (s *Store) pruneLocked(records []*types.Record) ([]*types.Record, error) {
 	used := protectedLocked(records)
-	sizes := make(map[string]int64)
 	kept := make([]*types.Record, 0, len(records))
 	var total int64
 	count := 0
@@ -134,20 +165,18 @@ func (s *Store) pruneLocked(records []*types.Record) ([]*types.Record, error) {
 		if count >= s.settings.MaxRecords || s.settings.RetentionDays > 0 && r.CreatedAt.Before(cutoff) {
 			continue
 		}
-		refs := references([]*types.Record{r})
+		refs := recordBlobs(r)
 		extra := r.DatabaseBytes
-		for name := range refs {
+		for _, name := range refs {
+			if name == "" {
+				continue
+			}
 			if _, ok := used[name]; ok {
 				continue
 			}
-			n, ok := sizes[name]
-			if !ok {
-				var err error
-				n, err = s.blobSizeLocked(name, nil)
-				if err != nil {
-					return nil, err
-				}
-				sizes[name] = n
+			n, err := s.blobSizeLocked(name, nil)
+			if err != nil {
+				return nil, err
 			}
 			extra += n
 		}
@@ -157,8 +186,10 @@ func (s *Store) pruneLocked(records []*types.Record) ([]*types.Record, error) {
 		total += extra
 		count++
 		kept = append(kept, r)
-		for name := range refs {
-			used[name] = 0
+		for _, name := range refs {
+			if name != "" {
+				used[name] = 0
+			}
 		}
 	}
 	return kept, nil
@@ -166,11 +197,15 @@ func (s *Store) pruneLocked(records []*types.Record) ([]*types.Record, error) {
 
 // removeUnusedLocked 仅回收候选文件中已经没有记录引用的资源
 func (s *Store) removeUnusedLocked(candidates map[string]int64) {
+	if len(candidates) == 0 {
+		return
+	}
 	used := references(s.records)
 	for name := range candidates {
 		if _, ok := used[name]; ok {
 			continue
 		}
+		delete(s.blobSizes, name)
 		if path := s.BlobPath(name); path != "" {
 			if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				log.Print("removing unused blob: ", err)
@@ -190,6 +225,7 @@ func (s *Store) saveBlobLocked(data []byte, name string) error {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
+	delete(s.blobSizes, name)
 	sealed := s.cipher.blob.Seal([]byte{blobVersion}, nil, data, []byte(name))
 	return writeAtomic(path, sealed)
 }

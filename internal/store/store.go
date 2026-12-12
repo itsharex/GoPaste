@@ -42,6 +42,8 @@ type Store struct {
 	mu      sync.Mutex
 	dir     string
 	blobDir string
+	// blobSizes 只缓存按内容寻址的密文长度，移除引用时同步淘汰
+	blobSizes map[string]int64
 	// records 仅缓存清理和去重需要的元数据，不保留正文与文件列表
 	records []*types.Record
 	db      *sql.DB
@@ -69,7 +71,7 @@ func OpenWithKey(dir string, key []byte) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{dir: dir, blobDir: filepath.Join(dir, encryptedBlobs), cipher: v, byID: map[string]*types.Record{}}
+	s := &Store{dir: dir, blobDir: filepath.Join(dir, encryptedBlobs), cipher: v, byID: map[string]*types.Record{}, blobSizes: make(map[string]int64)}
 	if err := os.MkdirAll(s.blobDir, 0o700); err != nil {
 		return nil, err
 	}
@@ -336,7 +338,7 @@ func (s *Store) Capture(r *types.Record, imageData, iconData []byte) (*types.Rec
 		rec.CreatedAt = time.Now()
 	}
 	merged := false
-	next := make([]*types.Record, 0, len(s.records)+1)
+	next := make([]*types.Record, 1, len(s.records)+1)
 	for _, old := range s.records {
 		if !merged && (rec.Hash != "" && rec.Hash == old.Hash || rec.Kind == types.KindImage && rec.Image != "" && rec.Image == old.Image) {
 			merged = true
@@ -383,7 +385,7 @@ func (s *Store) Capture(r *types.Record, imageData, iconData []byte) (*types.Rec
 			}
 		}
 	}
-	next = append([]*types.Record{row.record}, next...)
+	next[0] = row.record
 	kept, err := s.pruneLocked(next)
 	if err == nil {
 		err = s.commitLocked(kept, &row)

@@ -552,3 +552,21 @@ func TestDeleteTabTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestBlobSizeCache 验证重复引用只计一次，最后一个引用移除后释放缓存
+func TestBlobSizeCache(t *testing.T) {
+	s := storageTest(t, 1)
+	data := bytes.Repeat([]byte("x"), 600<<10)
+	r := captureTest(t, s, &types.Record{Kind: types.KindImage}, data, data)
+	n := s.blobSizes[r.Image]
+	if n <= int64(len(data)) || s.Count() != 1 {
+		t.Fatal("未按密文大小去重计量")
+	}
+	text := captureTest(t, s, &types.Record{Kind: types.KindText, Text: "共享"}, nil, data)
+	if !s.Delete(r.ID) || s.blobSizes[r.Image] != n {
+		t.Fatal("共享资源被提前回收")
+	}
+	if !s.Delete(text.ID) || len(s.blobSizes) != 0 {
+		t.Fatal("删除最后一份引用后仍保留计量")
+	}
+}
