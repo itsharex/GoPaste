@@ -1,16 +1,16 @@
 package clip
 
 import (
-	"bytes"
 	"encoding/binary"
 	"image"
 	"image/draw"
-	"image/png"
+
+	"gopaste/internal/detect"
 )
 
 // pngDIBV5 将 PNG 转为带 sRGB 色彩空间与透明通道的自底向上 Windows 位图
 func pngDIBV5(data []byte) ([]byte, error) {
-	src, err := png.Decode(bytes.NewReader(data))
+	src, err := detect.DecodePNG(data)
 	if err != nil {
 		return nil, err
 	}

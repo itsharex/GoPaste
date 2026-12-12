@@ -2,13 +2,8 @@
 package detect
 
 import (
-	"bytes"
 	"fmt"
 	"html"
-	"image"
-	"image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"math"
 	"net/url"
 	"regexp"
@@ -197,22 +192,4 @@ func HTMLHasText(markup string) bool {
 		}
 	}
 	return n >= 12
-}
-
-// ImageInfo reads the format, pixel size and animation of encoded image data.
-func ImageInfo(data []byte) (format string, width, height int, animated bool) {
-	cfg, f, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return "", 0, 0, false
-	}
-	switch f {
-	case "gif":
-		if g, err := gif.DecodeAll(bytes.NewReader(data)); err == nil {
-			animated = len(g.Image) > 1
-		}
-	case "webp":
-		// An animated WebP carries an ANIM chunk; the still ones do not.
-		animated = bytes.Contains(data, []byte("ANIM"))
-	}
-	return f, cfg.Width, cfg.Height, animated
 }

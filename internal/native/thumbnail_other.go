@@ -7,17 +7,17 @@ import (
 	"encoding/binary"
 	"image"
 	"image/color"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 
-	_ "golang.org/x/image/bmp"
 	"golang.org/x/image/draw"
-	_ "golang.org/x/image/webp"
+
+	"gopaste/internal/detect"
 )
 
 // Thumbnail 读取图片字节并保留方向按最长边缩小为 RGBA
 func Thumbnail(data []byte, maxSide int) (*image.RGBA, error) {
+	if _, _, err := detect.ImageConfig(data); err != nil {
+		return nil, err
+	}
 	img, format, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, err

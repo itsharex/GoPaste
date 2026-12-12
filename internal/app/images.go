@@ -1,9 +1,9 @@
 package app
 
 import (
-	"bytes"
 	"container/list"
 	"image"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"gopaste/internal/detect"
 	"gopaste/internal/native"
 	"gopaste/internal/types"
 )
@@ -163,6 +164,26 @@ func previewableFile(f types.FileRef) bool {
 	return false
 }
 
+// readPreviewFile 按打开后的实际大小读取普通文件，避免超大文件占满预览内存
+func readPreviewFile(path string) ([]byte, error) {
+	const maxPreviewBytes = 64 << 20
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxPreviewBytes {
+		return nil, os.ErrInvalid
+	}
+	data := make([]byte, info.Size())
+	_, err = io.ReadFull(f, data)
+	return data, err
+}
+
 // fileThumbnail 从原文件按显示尺寸生成缩略图并复用内存缓存
 func (a *App) fileThumbnail(f types.FileRef, size float32) *ui.Bitmap {
 	if !previewableFile(f) {
@@ -172,7 +193,7 @@ func (a *App) fileThumbnail(f types.FileRef, size float32) *ui.Bitmap {
 	if b, ok := a.images.get(key); ok {
 		return b
 	}
-	data, err := os.ReadFile(f.Path)
+	data, err := readPreviewFile(f.Path)
 	if err == nil {
 		if img, err := native.Thumbnail(data, key.side); err == nil {
 			return a.images.put(key, ui.NewBitmap(img))
@@ -207,7 +228,7 @@ func (a *App) previewImageFile(path string, size float32, read func(string) ([]b
 		if err != nil {
 			return nil, nil
 		}
-		_, format, err := image.DecodeConfig(bytes.NewReader(data))
+		_, format, err := detect.ImageConfig(data)
 		if err != nil {
 			return nil, nil
 		}

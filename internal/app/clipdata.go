@@ -1,12 +1,10 @@
 package app
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"image"
 	"image/draw"
-	"image/png"
 	"io/fs"
 	"os"
 	"strconv"
@@ -17,6 +15,7 @@ import (
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
+	"gopaste/internal/detect"
 	"gopaste/internal/locales"
 	"gopaste/internal/native"
 	"gopaste/internal/types"
@@ -44,7 +43,7 @@ func (a *App) clipboardData(rec *types.Record, plain bool) (transfer.Data, error
 			return transfer.Data{}, errors.New(locales.ImageFileMissing())
 		}
 		if !rec.PNGValidated && !a.legacyPNGs[rec.Image] {
-			if _, err := png.Decode(bytes.NewReader(data)); err != nil {
+			if _, err := detect.DecodePNG(data); err != nil {
 				return transfer.Data{}, err
 			}
 			a.legacyPNGs[rec.Image] = true

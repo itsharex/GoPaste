@@ -7,10 +7,6 @@ import (
 	"context"
 	"errors"
 	"html"
-	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"io"
 	"net/http"
 	"net/url"
@@ -19,7 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	_ "golang.org/x/image/webp"
+	"gopaste/internal/detect"
 )
 
 var (
@@ -136,7 +132,7 @@ func DownloadImage(ctx context.Context, raw string) ([]byte, string, error) {
 	if len(data) > maxImageBytes {
 		return nil, "", errors.New("link preview: image exceeds limit")
 	}
-	_, ext, err := image.DecodeConfig(bytes.NewReader(data))
+	_, ext, err := detect.ImageConfig(data)
 	if err != nil {
 		return nil, "", err
 	}

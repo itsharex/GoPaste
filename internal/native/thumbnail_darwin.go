@@ -10,6 +10,8 @@ import (
 	"unsafe"
 
 	"github.com/ebitengine/purego"
+
+	"gopaste/internal/detect"
 )
 
 // imageRect 描述 Core Graphics 绘制图片的目标区域
@@ -60,8 +62,8 @@ func loadImageIO() {
 
 // Thumbnail 从图片字节按最长边降采样图片并保留透明度与方向
 func Thumbnail(data []byte, maxSide int) (out *image.RGBA, err error) {
-	if len(data) == 0 {
-		return nil, errors.New("native: empty image")
+	if _, _, err := detect.ImageConfig(data); err != nil {
+		return nil, err
 	}
 	loadImageIO()
 	withPool(func() {

@@ -2,6 +2,8 @@ package detect
 
 import (
 	"bytes"
+	"encoding/binary"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/gif"
@@ -133,5 +135,28 @@ func TestImageInfo(t *testing.T) {
 
 	if format, _, _, _ := ImageInfo([]byte("not an image")); format != "" {
 		t.Fatalf("junk reported as %q", format)
+	}
+}
+
+// TestDecodeBudget 使用合成文件头验证尺寸和累计帧限制，无需实际分配大图
+func TestDecodeBudget(t *testing.T) {
+	data := pngBytes(t, 1, 1)
+	binary.BigEndian.PutUint32(data[16:20], 8192)
+	binary.BigEndian.PutUint32(data[20:24], 8192)
+	binary.BigEndian.PutUint32(data[29:33], crc32.ChecksumIEEE(data[12:29]))
+	if _, err := DecodePNG(data); err != errImageBudget {
+		t.Fatalf("未拒绝超预算的 PNG %v", err)
+	}
+	gifData := append([]byte("GIF89a"), 0, 16, 0, 16, 0, 0, 0)
+	frame := []byte{0x2c, 0, 0, 0, 0, 0, 16, 0, 16, 0, 2, 0}
+	gifData = append(gifData, bytes.Repeat(frame, 9)...)
+	gifData = append(gifData, 0x3b)
+	if _, _, err := ImageConfig(gifData); err != errImageBudget {
+		t.Fatalf("未拒绝累计超限的 GIF %v", err)
+	}
+	for i := range len(gifData) {
+		if _, err := gifFrames(gifData[:i]); err == nil {
+			t.Fatalf("未拒绝截断的 GIF %d", i)
+		}
 	}
 }

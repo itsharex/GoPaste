@@ -3,10 +3,8 @@
 package clip
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -175,7 +173,7 @@ func (w *Watcher) capture(data transfer.Data, app native.App) (*types.Record, er
 		return nil, nil
 	}
 	if len(image) > 0 {
-		if _, err := png.Decode(bytes.NewReader(image)); err != nil {
+		if _, err := detect.DecodePNG(image); err != nil {
 			return nil, err
 		}
 		rec.PNGValidated = true

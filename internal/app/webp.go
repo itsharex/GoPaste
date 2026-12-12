@@ -12,6 +12,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/riff"
 	"golang.org/x/image/webp"
+
+	"gopaste/internal/detect"
 )
 
 // webPDecoder 逐帧解码 WebP 并合成透明画布供播放器复用
@@ -24,7 +26,7 @@ type webPDecoder struct {
 
 // newWebPDecoder 根据 WebP 画布尺寸创建动画解码器
 func newWebPDecoder(data []byte) (*webPDecoder, error) {
-	cfg, err := webp.DecodeConfig(bytes.NewReader(data))
+	cfg, _, err := detect.ImageConfig(data)
 	if err != nil {
 		return nil, err
 	}

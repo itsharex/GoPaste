@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"os"
 	"strings"
 	"unicode/utf8"
 
@@ -96,7 +95,7 @@ func (a *App) previewBody(p palette, r *types.Record) {
 		h = barPreview
 	}
 	imagePath := ""
-	read := os.ReadFile
+	read := readPreviewFile
 	if r.Kind == types.KindImage && r.Animated && (r.ImageFormat == "gif" || r.ImageFormat == "webp") {
 		imagePath = r.Image
 		read = a.st.ReadBlob
