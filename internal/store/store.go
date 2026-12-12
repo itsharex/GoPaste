@@ -347,6 +347,16 @@ func (s *Store) Update(id string, fn func(*types.Record)) (*types.Record, bool) 
 
 // UpdatePreview 原子提交记录修改与预览图片，拒绝已删除或关闭后的提交
 func (s *Store) UpdatePreview(id string, data []byte, ext string, fn func(*types.Record)) (*types.Record, bool, error) {
+	return s.updateRecord(id, "", data, ext, fn)
+}
+
+// UpdateLinkPreview 仅在记录仍指向请求地址时写入预览，防止旧请求覆盖已编辑的内容
+func (s *Store) UpdateLinkPreview(id, url string, data []byte, ext string, fn func(*types.Record)) (*types.Record, bool, error) {
+	return s.updateRecord(id, url, data, ext, fn)
+}
+
+// updateRecord 在写锁内校验链接地址并同步提交正文、去重指纹与预览资源
+func (s *Store) updateRecord(id, url string, data []byte, ext string, fn func(*types.Record)) (*types.Record, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -356,11 +366,15 @@ func (s *Store) UpdatePreview(id string, data []byte, ext string, fn func(*types
 	if err != nil {
 		return nil, false, err
 	}
-	if old == nil {
+	if old == nil || url != "" && old.URL != url {
 		return nil, false, nil
 	}
 	rec := cloneRecord(old)
 	fn(rec)
+	edited := rec.Text != old.Text || rec.HTML != old.HTML
+	if edited {
+		rec.Hash = recordHash(rec)
+	}
 	pending := map[string]int64{}
 	if len(data) > 0 {
 		rec.PreviewImage = blobName(data, ext)
@@ -388,6 +402,10 @@ func (s *Store) UpdatePreview(id string, data []byte, ext string, fn func(*types
 		}
 	}
 	kept, err := s.pruneLocked(next)
+	// 容量不足时保留原文，避免保存编辑的同时裁掉这条历史
+	if err == nil && edited && !slices.Contains(kept, row.record) {
+		err = ErrHistoryLimit
+	}
 	if err == nil {
 		err = s.commitLocked(kept, &row)
 	}

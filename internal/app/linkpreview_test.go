@@ -174,9 +174,9 @@ func TestLinkPreviewShutdown(t *testing.T) {
 	}
 }
 
-// TestLinkPreviewDiscardedResults 验证重复任务不发请求且删除或关闭后下载结果不会产生孤立文件
+// TestLinkPreviewDiscardedResults 验证重复任务不发请求且编辑、删除或关闭后不提交旧预览
 func TestLinkPreviewDiscardedResults(t *testing.T) {
-	for _, action := range []string{"delete", "close"} {
+	for _, action := range []string{"edit", "delete", "close"} {
 		t.Run(action, func(t *testing.T) {
 			var pages, images atomic.Int32
 			entered := make(chan struct{})
@@ -216,18 +216,31 @@ func TestLinkPreviewDiscardedResults(t *testing.T) {
 				t.Fatal("预览图片请求未开始")
 			}
 			a.fetchPreview(r.ID, r.URL)
-			if action == "delete" {
+			switch action {
+			case "edit":
+				a.editText(r)
+				a.prompt.Peek().draft.plain.Set("普通文本")
+				a.acceptPrompt()
+			case "delete":
 				if !st.Delete(r.ID) {
 					t.Fatal("删除记录失败")
 				}
-			} else if err := st.Close(); err != nil {
-				t.Fatal(err)
+			case "close":
+				if err := st.Close(); err != nil {
+					t.Fatal(err)
+				}
 			}
 			release.Do(func() { close(gate) })
 			select {
 			case <-done:
 			case <-time.After(3 * time.Second):
 				t.Fatal("预览任务未结束")
+			}
+			if action == "edit" {
+				got, ok := st.Get(r.ID)
+				if !ok || got.Kind != types.KindText || got.URL != "" || got.Title != "" || got.PreviewState != "" || got.PreviewImage != "" {
+					t.Fatalf("过期预览覆盖了编辑后的文本：%+v", got)
+				}
 			}
 			entries, err := os.ReadDir(st.BlobDir())
 			if err != nil || len(entries) != 0 || pages.Load() != 1 || images.Load() != 1 {

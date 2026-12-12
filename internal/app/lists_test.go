@@ -167,6 +167,63 @@ func TestManualLists(t *testing.T) {
 	}
 }
 
+// TestReorderTabs 验证普通和智能列表双向拖动、全部固定、选择保持及排序持久化
+func TestReorderTabs(t *testing.T) {
+	for _, form := range []int{formBar, formPanel} {
+		t.Run(fmt.Sprint(form), func(t *testing.T) {
+			a := NewApp()
+			a.form.Set(form)
+			a.settings = types.DefaultSettings()
+			a.settings.CustomTabs = []types.Tab{
+				{ID: "work", Name: "工作"},
+				{ID: "archive", Name: "归档"},
+				{ID: "smart", Name: "智能", Smart: true, Rules: []types.ListRule{{Field: types.RuleKind, Value: "text"}}},
+			}
+			initTestStore(t, a, &types.Record{ID: "one", Kind: types.KindText, Text: "草稿一", ListID: "work"},
+				&types.Record{ID: "two", Kind: types.KindText, Text: "草稿二", ListID: "work"})
+			tt := ui.NewTester(a.view, 960, panelHeight)
+			defer tt.Close()
+			if err := tt.Click("工作"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Type("草稿")
+			a.sel.Set(1)
+			center := func(label string) ui.Point {
+				t.Helper()
+				r, ok := tt.Find(label)
+				if !ok {
+					t.Fatalf("找不到列表 %s", label)
+				}
+				return ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+			}
+			for _, tc := range []struct{ source, target, order string }{
+				{"智能", "工作", "智能工作归档"},
+				{"工作", "归档", "智能归档工作"},
+				{"工作", "全部", "智能归档工作"},
+				{"全部", "归档", "智能归档工作"},
+			} {
+				tt.Drag(center(tc.source), center(tc.target))
+				tabs := a.tabs()
+				if tabs[0].ID != "all" || tabs[1].Name+tabs[2].Name+tabs[3].Name != tc.order {
+					t.Fatalf("从 %s 拖到 %s 后顺序错误：%v", tc.source, tc.target, tabs)
+				}
+				if a.currentTab().ID != "work" || a.query.Peek() != "草稿" || a.selected().ID != "two" {
+					t.Fatal("排序改变了选中列表、搜索或记录")
+				}
+			}
+			reopened, err := openTestStore(a.st.Dir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reopened.Close()
+			tabs := reopened.Settings().CustomTabs
+			if len(tabs) != 3 || !tabs[0].Smart || tabs[0].Rules[0].Value != "text" || tabs[1].ID != "archive" || tabs[2].ID != "work" {
+				t.Fatalf("重启后列表顺序或规则错误：%v", tabs)
+			}
+		})
+	}
+}
+
 // TestDragToManualLists 验证两种主题和面板中的拖入移动、跨列表移动与智能列表拒收
 func TestDragToManualLists(t *testing.T) {
 	for _, form := range []int{formBar, formPanel} {

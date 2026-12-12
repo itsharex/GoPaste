@@ -255,27 +255,30 @@ func (w *Watcher) build(data transfer.Data) (*types.Record, []byte, error) {
 		}
 	}
 
-	trimmed := strings.TrimSpace(text)
 	if text == "" && htmlStr == "" {
 		return nil, nil, nil
 	}
-	rec := &types.Record{Text: text, HTML: htmlStr, Bytes: int64(len(text) + len(htmlStr))}
+	rec := &types.Record{}
+	SetText(rec, text, htmlStr)
+	return rec, nil, nil
+}
 
+// SetText 在采集和编辑时按相同规则识别文本，链接地址变化时清除旧预览
+func SetText(rec *types.Record, text, html string) {
+	oldURL := rec.URL
+	rec.Text, rec.HTML, rec.Bytes = text, html, int64(len(text)+len(html))
+	rec.Kind, rec.URL, rec.Color = types.KindText, "", ""
+	trimmed := strings.TrimSpace(text)
 	if len([]rune(trimmed)) <= 4096 && !strings.ContainsAny(trimmed, "\n\t") {
 		if u, ok := detect.URL(trimmed); ok {
-			rec.Kind = types.KindLink
-			rec.URL = u
-			return rec, nil, nil
-		}
-		if c, ok := detect.Color(trimmed); ok {
-			rec.Kind = types.KindColor
-			rec.Color = c
-			return rec, nil, nil
+			rec.Kind, rec.URL = types.KindLink, u
+		} else if c, ok := detect.Color(trimmed); ok {
+			rec.Kind, rec.Color = types.KindColor, c
 		}
 	}
-
-	rec.Kind = types.KindText
-	return rec, nil, nil
+	if rec.URL != oldURL {
+		rec.Title, rec.PreviewImage, rec.PreviewState = "", "", ""
+	}
 }
 
 // buildFiles 读取文件元数据并保留原始路径引用

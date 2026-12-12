@@ -79,12 +79,15 @@ func (a *App) fetchPreview(id, url string) {
 		return
 	}
 	started := false
-	_, ok := a.st.Update(id, func(r *types.Record) {
+	_, ok, err := a.st.UpdateLinkPreview(id, url, nil, "", func(r *types.Record) {
 		if r.PreviewState == "" {
 			r.PreviewState = "loading"
 			started = true
 		}
 	})
+	if err != nil && !errors.Is(err, fs.ErrClosed) {
+		log.Print("starting link preview: ", err)
+	}
 	if !ok || !started {
 		return
 	}
@@ -97,7 +100,10 @@ func (a *App) fetchPreview(id, url string) {
 		if a.ctx.Err() != nil {
 			return
 		}
-		a.st.Update(id, func(r *types.Record) { r.PreviewState = "failed" })
+		_, _, err = a.st.UpdateLinkPreview(id, url, nil, "", func(r *types.Record) { r.PreviewState = "failed" })
+		if err != nil && !errors.Is(err, fs.ErrClosed) {
+			log.Print("saving failed preview: ", err)
+		}
 		a.refresh()
 		return
 	}
@@ -118,12 +124,12 @@ func (a *App) fetchPreview(id, url string) {
 		}
 		r.PreviewState = "done"
 	}
-	_, _, err = a.st.UpdatePreview(id, image, ext, apply)
+	_, _, err = a.st.UpdateLinkPreview(id, url, image, ext, apply)
 	if len(image) > 0 && errors.Is(err, store.ErrHistoryLimit) {
-		_, _, err = a.st.UpdatePreview(id, nil, "", apply)
+		_, _, err = a.st.UpdateLinkPreview(id, url, nil, "", apply)
 	}
 	if errors.Is(err, store.ErrHistoryLimit) {
-		_, _, err = a.st.UpdatePreview(id, nil, "", func(r *types.Record) { r.PreviewState = "failed" })
+		_, _, err = a.st.UpdateLinkPreview(id, url, nil, "", func(r *types.Record) { r.PreviewState = "failed" })
 	}
 	if err != nil && !errors.Is(err, fs.ErrClosed) {
 		log.Print("saving link preview: ", err)

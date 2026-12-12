@@ -169,13 +169,35 @@ func (a *App) tabMenu(m *ui.Menu, tab types.Tab) {
 	})
 }
 
-// listDropTarget 高亮普通列表的拖入状态并在放下记录后移动归属
+// reorderTab 将来源列表移至目标位置，按标识保留当前列表和记录选择
+func (a *App) reorderTab(source, target string) {
+	tabs := a.settings.CustomTabs
+	from := slices.IndexFunc(tabs, func(t types.Tab) bool { return t.ID == source })
+	to := slices.IndexFunc(tabs, func(t types.Tab) bool { return t.ID == target })
+	if from < 0 || to < 0 || from == to {
+		return
+	}
+	selected := a.currentTab().ID
+	a.setSetting(func(s *types.Settings) {
+		ordered := slices.Delete(slices.Clone(tabs), from, from+1)
+		s.CustomTabs = slices.Insert(ordered, to, tabs[from])
+	})
+	a.tab.Set(slices.IndexFunc(a.tabs(), func(t types.Tab) bool { return t.ID == selected }))
+}
+
+// listDropTarget 支持自定义列表间拖动排序，仅普通列表接收拖入的记录
 func (a *App) listDropTarget(chip ui.Element, p palette, tab types.Tab) {
-	if tab.ID == "all" || tab.Smart {
+	if tab.ID == "all" {
 		return
 	}
 	over := ui.NewSignal(false)
 	chip.Style(style.When(over, style.Background(p.accentSoft), style.Shadow(style.BoxShadow{Spread: 2, Color: p.accentLine, Inset: true})))
+	chip.Drag(tab)
+	chip.OnDragOver(func(src types.Tab, inside bool) { over.Set(inside && src.ID != tab.ID) })
+	chip.OnDrop(func(src types.Tab, _ ui.Point) { a.reorderTab(src.ID, tab.ID) })
+	if tab.Smart {
+		return
+	}
 	chip.OnDragOver(func(r *types.Record, inside bool) { over.Set(inside && r.ListID != tab.ID) })
 	chip.OnDrop(func(r *types.Record, _ ui.Point) {
 		if r.ListID != tab.ID {
