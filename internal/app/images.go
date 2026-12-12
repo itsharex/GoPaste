@@ -127,9 +127,15 @@ func (a *App) thumb(name string, size float32) *ui.Bitmap {
 	return a.images.put(key, ui.NewBitmap(img))
 }
 
-// blobThumbnail 解密资源并按目标尺寸生成缩略图
+// blobThumbnail 区分临时文件预览与加密资源，按目标尺寸生成缩略图
 func (a *App) blobThumbnail(name string, side int) (*image.RGBA, error) {
-	data, err := a.st.ReadBlob(name)
+	var data []byte
+	var err error
+	if path, ok := strings.CutPrefix(name, fileThumbnailPrefix); ok {
+		data, err = readPreviewFile(path)
+	} else {
+		data, err = a.st.ReadBlob(name)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -182,24 +188,6 @@ func readPreviewFile(path string) ([]byte, error) {
 	data := make([]byte, info.Size())
 	_, err = io.ReadFull(f, data)
 	return data, err
-}
-
-// fileThumbnail 从原文件按显示尺寸生成缩略图并复用内存缓存
-func (a *App) fileThumbnail(f types.FileRef, size float32) *ui.Bitmap {
-	if !previewableFile(f) {
-		return nil
-	}
-	key := bitmapKey{name: "thumbnail:" + f.Path, side: bitmapSide(a.imagePixels(size), thumbnailMaxSide)}
-	if b, ok := a.images.get(key); ok {
-		return b
-	}
-	data, err := readPreviewFile(f.Path)
-	if err == nil {
-		if img, err := native.Thumbnail(data, key.side); err == nil {
-			return a.images.put(key, ui.NewBitmap(img))
-		}
-	}
-	return a.images.put(key, nil)
 }
 
 // fileIcon 读取并缓存受统一字节预算限制的文件图标
@@ -271,5 +259,6 @@ func (a *App) releasePreview() {
 // releaseImages 释放应用持有的列表缓存与当前预览
 func (a *App) releaseImages() {
 	a.releasePreview()
+	clear(a.thumbs.pending)
 	a.images.trim(0)
 }

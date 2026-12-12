@@ -11,29 +11,35 @@ import (
 	"gopaste/internal/types"
 )
 
-// appIcon 读取记录保存的来源应用图标
-func (a *App) appIcon(r *types.Record) *ui.Bitmap {
-	if r.Source.Icon == "" {
-		return nil
-	}
-	return a.thumb(r.Source.Icon, 40)
+// sourceTile 在应用图标完成加载前显示类型标记
+func (a *App) sourceTile(r *types.Record, size float32) {
+	a.cardBitmap(r.Source.Icon, 40, func(b *ui.Bitmap) {
+		thumbTile(b, r, size).Tooltip(r.Source.AppName).Label(locales.SourceApp(r.Source.AppName))
+	})
 }
 
-// recordThumb 读取图片、链接与文件的缩略图或系统图标
-func (a *App) recordThumb(r *types.Record) *ui.Bitmap {
+// recordImage 返回卡片的原图、预览图或文件缩略图来源
+func recordImage(r *types.Record) string {
 	switch r.Kind {
 	case types.KindImage:
-		return a.thumb(r.Image, 56)
+		return r.Image
 	case types.KindLink:
-		return a.thumb(r.PreviewImage, 56)
+		return r.PreviewImage
 	case types.KindFile:
-		if recordFileCount(r) > 0 {
-			f := r.Files[0]
-			if b := a.fileThumbnail(f, 56); b != nil {
-				return b
-			}
-			return a.fileIcon(f.Path)
+		if len(r.Files) > 0 && previewableFile(r.Files[0]) {
+			return fileThumbnailPrefix + r.Files[0].Path
 		}
+	}
+	return ""
+}
+
+// recordThumb 拖拽开始时只取已显示的缩略图，不同步解码大图
+func (a *App) recordThumb(r *types.Record) *ui.Bitmap {
+	if b, ok := a.images.get(bitmapKey{name: recordImage(r)}); ok {
+		return b
+	}
+	if r.Kind == types.KindFile && len(r.Files) > 0 {
+		return a.fileIcon(r.Files[0].Path)
 	}
 	return nil
 }
@@ -98,11 +104,20 @@ func (a *App) panelRow(r *types.Record, i int, selected *ui.Selector[int]) {
 	row.ContextMenu(func(m *ui.Menu) { a.cardMenu(m, r) })
 	a.recordDrag(row, r)
 	row.Children(func() {
-		thumbTile(a.appIcon(r), r, iconSize).Tooltip(r.Source.AppName).Label(locales.SourceApp(r.Source.AppName))
+		a.sourceTile(r, iconSize)
 		if r.Kind == types.KindColor {
 			swatchTile(r.Color, 40)
-		} else if b := a.recordThumb(r); b != nil {
-			ui.Image(b).Fit(ui.Contain).Style(style.Width(56), style.Height(40))
+		} else if name := recordImage(r); name != "" || r.Kind == types.KindFile && len(r.Files) > 0 {
+			ui.Box().Style(style.Width(56), style.Height(40)).Children(func() {
+				a.cardBitmap(name, 56, func(b *ui.Bitmap) {
+					if b == nil && r.Kind == types.KindFile && (name == "" || a.images.items[name] != nil) {
+						b = a.fileIcon(r.Files[0].Path)
+					}
+					if b != nil {
+						ui.Image(b).Fit(ui.Contain).Style(style.Width(56), style.Height(40))
+					}
+				})
+			})
 		}
 		ui.Column().Style(style.Grow(1), style.Gap(2)).Children(func() {
 			ui.Text(recordTitle(r)).Style(style.FontSize(titleSize), style.SingleLine(true), style.TextColor(p.text))
@@ -174,7 +189,7 @@ func (a *App) barCard(r *types.Record, i int, selected *ui.Selector[int]) {
 					ui.Text(kindLabel(r.Kind)).Style(style.FontSize(11), style.FontWeight(style.Bold), style.TextColor(kc))
 					cardTime(r, 9.5)
 				})
-				thumbTile(a.appIcon(r), r, 32).Tooltip(r.Source.AppName).Label(locales.SourceApp(r.Source.AppName))
+				a.sourceTile(r, 32)
 			})
 			barBody(a, r, p)
 		})
@@ -210,9 +225,11 @@ func barBody(a *App, r *types.Record, p palette) {
 				scale := max(width/float32(r.ImageW), bodyHeight/float32(r.ImageH))
 				size = float32(max(r.ImageW, r.ImageH)) * scale
 			}
-			if b := a.thumb(r.Image, size); b != nil {
-				ui.Image(b).Fit(ui.Cover).Style(style.Width(style.Fill), style.Height(style.Fill))
-			}
+			a.cardBitmap(r.Image, size, func(b *ui.Bitmap) {
+				if b != nil {
+					ui.Image(b).Fit(ui.Cover).Style(style.Width(style.Fill), style.Height(style.Fill))
+				}
+			})
 			if r.Animated {
 				ui.Badge("GIF").Style(style.Position(style.Absolute), style.Bottom(4), style.Left(4), style.FontSize(9))
 			}
@@ -237,9 +254,11 @@ func barBody(a *App, r *types.Record, p palette) {
 			if recordFileCount(r) == 1 {
 				height := c.Size().Peek().Height
 				width, _ := a.barCardSize(height)
-				if b := a.fileThumbnail(r.Files[0], width); b != nil {
-					ui.Image(b).Fit(ui.Contain).Style(style.Grow(1))
-				}
+				a.cardBitmap(recordImage(r), width, func(b *ui.Bitmap) {
+					if b != nil {
+						ui.Image(b).Fit(ui.Contain).Style(style.Grow(1))
+					}
+				})
 			}
 			names := make([]string, 0, 3)
 			for i, f := range r.Files {

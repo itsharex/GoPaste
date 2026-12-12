@@ -98,7 +98,9 @@ type App struct {
 
 	hotkey string
 
-	images       bitmapCache
+	images bitmapCache
+	// thumbs 只保留可见卡片仍需要的缩略图请求
+	thumbs       thumbnailQueue
 	previewImage cachedBitmap
 	// legacyPNGs 按资源名保存本次运行中已校验的旧版 PNG
 	legacyPNGs map[string]bool

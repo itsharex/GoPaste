@@ -393,3 +393,77 @@ func TestBarVisibleImages(t *testing.T) {
 		}
 	}
 }
+
+// TestQueuedThumbnails 验证同一张图只解码一次，旧窗口和已卸载的卡片不能写回缓存
+func TestQueuedThumbnails(t *testing.T) {
+	st, err := openTestStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	a := NewApp()
+	defer a.cancel()
+	a.st = st
+	name, err := st.SaveBlob(encodePNG(image.NewRGBA(image.Rect(0, 0, 32, 32))), "png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	posted := make(chan func(), 4)
+	a.post = func(fn func()) { posted <- fn }
+	receive := func() func() {
+		t.Helper()
+		select {
+		case fn := <-posted:
+			return fn
+		case <-time.After(3 * time.Second):
+			t.Fatal("缩略图任务未结束")
+			return nil
+		}
+	}
+	visible := ui.NewSignal(true)
+	rendered := 0
+	tt := ui.NewTester(func() {
+		ui.Show(visible, func() {
+			for range 2 {
+				a.cardBitmap(name, 56, func(b *ui.Bitmap) {
+					if b != nil {
+						rendered++
+						ui.Image(b)
+					}
+				})
+			}
+		})
+	}, 200, 180)
+	defer tt.Close()
+	if rendered != 0 || len(a.thumbs.pending) != 1 || !a.thumbs.active {
+		t.Fatal("没有合并首帧异步解码请求")
+	}
+	stale := receive()
+	visible.Set(false)
+	tt.Frame()
+	if len(a.thumbs.pending) != 0 {
+		t.Fatal("已离开视口的卡片仍保留请求")
+	}
+	visible.Set(true)
+	tt.Frame()
+	stale()
+	if len(a.images.items) != 0 {
+		t.Fatal("已卸载的任务仍写入缓存")
+	}
+	receive()()
+	tt.Frame()
+	if len(a.images.items) != 1 || rendered != 2 || a.thumbs.active {
+		t.Fatalf("没有同时更新两张卡片 %d", rendered)
+	}
+	a.releaseImages()
+	visible.Set(false)
+	tt.Frame()
+	visible.Set(true)
+	tt.Frame()
+	stale = receive()
+	a.hide()
+	stale()
+	if len(a.images.items) != 0 || len(a.thumbs.pending) != 0 {
+		t.Fatal("迟到的解码结果在隐藏后写入缓存")
+	}
+}
