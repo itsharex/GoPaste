@@ -31,30 +31,34 @@ func cloneRecord(r *types.Record) *types.Record {
 	return &cp
 }
 
-// recordHash 按原始内容生成指纹并区分文本空白、大小写与格式
+// recordHash 按旧格式逐字段写入指纹，保留空白、大小写和分隔符且不拼接整段正文
 func recordHash(r *types.Record) string {
-	var content string
-	switch r.Kind {
-	case types.KindImage:
-		if r.Image != "" {
-			return "image:" + r.Image
-		}
-	case types.KindText, types.KindLink, types.KindColor:
-		if r.Text != "" || r.HTML != "" {
-			content = r.Text + "\x00" + r.HTML
-		}
-	case types.KindFile:
-		paths := make([]string, len(r.Files))
-		for i, f := range r.Files {
-			paths[i] = f.Path
-		}
-		content = strings.Join(paths, "\x00")
-	}
-	if content == "" {
-		return ""
+	if r.Kind == types.KindImage && r.Image != "" {
+		return "image:" + r.Image
 	}
 	h := sha256.New()
-	h.Write([]byte(string(r.Kind) + "\x00" + content + "\x00"))
+	writeField := func(value string) {
+		h.Write([]byte(value))
+		h.Write([]byte{0})
+	}
+	writeField(string(r.Kind))
+	switch r.Kind {
+	case types.KindText, types.KindLink, types.KindColor:
+		if r.Text == "" && r.HTML == "" {
+			return ""
+		}
+		writeField(r.Text)
+		writeField(r.HTML)
+	case types.KindFile:
+		if len(r.Files) == 0 || len(r.Files) == 1 && r.Files[0].Path == "" {
+			return ""
+		}
+		for _, f := range r.Files {
+			writeField(f.Path)
+		}
+	default:
+		return ""
+	}
 	return hex.EncodeToString(h.Sum(nil)[:16])
 }
 

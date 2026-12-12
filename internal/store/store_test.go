@@ -1,6 +1,8 @@
 package store
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -272,6 +274,23 @@ func TestPasteAsShortcutMigration(t *testing.T) {
 		}
 		if err := s.Close(); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+// TestRecordHashCompatibility 验证增量计算与原始拼接格式一致，保留旧数据库的去重行为
+func TestRecordHashCompatibility(t *testing.T) {
+	for _, tc := range []struct {
+		r   types.Record
+		raw string
+	}{
+		{types.Record{Kind: types.KindText, Text: "  文本 "}, "text\x00  文本 \x00\x00"},
+		{types.Record{Kind: types.KindLink, Text: "https://example.com", HTML: "<a>链接</a>"}, "link\x00https://example.com\x00<a>链接</a>\x00"},
+		{types.Record{Kind: types.KindFile, Files: []types.FileRef{{Path: "/a"}, {Path: "/b"}}}, "file\x00/a\x00/b\x00"},
+	} {
+		sum := sha256.Sum256([]byte(tc.raw))
+		if recordHash(&tc.r) != hex.EncodeToString(sum[:16]) {
+			t.Fatal("历史去重指纹发生变化", tc.r.Kind)
 		}
 	}
 }

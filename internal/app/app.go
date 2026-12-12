@@ -107,8 +107,8 @@ type App struct {
 	// thumbs 只保留可见卡片仍需要的缩略图请求
 	thumbs       thumbnailQueue
 	previewImage cachedBitmap
-	// legacyPNGs 按资源名保存本次运行中已校验的旧版 PNG
-	legacyPNGs map[string]bool
+	// legacyPNGs 按加入顺序保存最近校验的旧版 PNG 资源名
+	legacyPNGs []string
 	// previewVideo 保存当前动图预览播放器
 	previewVideo *ui.VideoPlayer
 	// previewMediaPath 标识当前文件预览对应的原始图片
@@ -172,7 +172,6 @@ func NewApp() *App {
 		ctx:                  ctx,
 		cancel:               cancel,
 		imageScale:           1,
-		legacyPNGs:           make(map[string]bool),
 		previews:             previewQueue{pending: make(map[string]string), running: make(map[string]*previewJob)},
 		settingsPage:         ui.NewSignal("general"),
 		sel:                  ui.NewSignal(0),

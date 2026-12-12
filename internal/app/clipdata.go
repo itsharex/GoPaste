@@ -7,6 +7,7 @@ import (
 	"image/draw"
 	"io/fs"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -42,11 +43,14 @@ func (a *App) clipboardData(rec *types.Record, plain bool) (transfer.Data, error
 		if err != nil {
 			return transfer.Data{}, errors.New(locales.ImageFileMissing())
 		}
-		if !rec.PNGValidated && !a.legacyPNGs[rec.Image] {
+		if !rec.PNGValidated && !slices.Contains(a.legacyPNGs, rec.Image) {
 			if _, err := detect.DecodePNG(data); err != nil {
 				return transfer.Data{}, err
 			}
-			a.legacyPNGs[rec.Image] = true
+			if len(a.legacyPNGs) == thumbnailMaxItems {
+				a.legacyPNGs = a.legacyPNGs[1:]
+			}
+			a.legacyPNGs = append(a.legacyPNGs, rec.Image)
 		}
 		return transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, data))), nil
 	case types.KindFile:

@@ -196,3 +196,19 @@ func TestExcludedApp(t *testing.T) {
 		}
 	}
 }
+
+// TestIconCacheBudget 验证来源图标按数量和字节分别淘汰，过大的单个图标不占用缓存
+func TestIconCacheBudget(t *testing.T) {
+	w := New(nil, nil, nil)
+	for i := range 129 {
+		w.cacheIcon(string(rune(i+65)), []byte{1})
+	}
+	if len(w.icons) != 128 || w.icons["A"] != nil || w.iconBytes != 128 {
+		t.Fatal("图标数量未受限制")
+	}
+	w.cacheIcon("large", make([]byte, 2<<20))
+	w.cacheIcon("oversized", make([]byte, (2<<20)+1))
+	if len(w.icons) != 1 || w.iconBytes != 2<<20 || w.icons["large"] == nil {
+		t.Fatal("图标字节预算不正确")
+	}
+}

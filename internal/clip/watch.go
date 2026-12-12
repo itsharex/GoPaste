@@ -35,6 +35,9 @@ type Watcher struct {
 	mu    sync.Mutex
 	last  int64
 	icons map[string][]byte
+	// iconOrder 与 iconBytes 按加入顺序限制采集器持有的来源图标
+	iconOrder []string
+	iconBytes int
 	// done 在轮询退出后关闭，同一采集器只启动一次
 	done chan struct{}
 }
@@ -333,10 +336,31 @@ func (w *Watcher) fillSource(rec *types.Record, app native.App) []byte {
 	if err != nil || len(png) == 0 {
 		return nil
 	}
-	w.mu.Lock()
-	w.icons[app.ID] = png
-	w.mu.Unlock()
+	w.cacheIcon(app.ID, png)
 	return png
+}
+
+// cacheIcon 只缓存小图标，超过字节或条数上限时移除最早加入的应用
+func (w *Watcher) cacheIcon(id string, data []byte) {
+	const budget = 2 << 20
+	const maxIcons = 128
+	if len(data) > budget || len(data) == 0 {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if _, ok := w.icons[id]; ok {
+		return
+	}
+	for w.iconBytes+len(data) > budget || len(w.icons) >= maxIcons {
+		oldest := w.iconOrder[0]
+		w.iconOrder = w.iconOrder[1:]
+		w.iconBytes -= len(w.icons[oldest])
+		delete(w.icons, oldest)
+	}
+	w.icons[id] = data
+	w.iconBytes += len(data)
+	w.iconOrder = append(w.iconOrder, id)
 }
 
 func containsFormat(list []transfer.Format, f transfer.Format) bool {

@@ -33,7 +33,7 @@ func TestClipboardPNG(t *testing.T) {
 		if err != nil || !bytes.Equal(raw, got) {
 			t.Fatalf("粘贴改变了 PNG 字节：%v", err)
 		}
-		if a.legacyPNGs[name] == validated {
+		if slices.Contains(a.legacyPNGs, name) == validated {
 			t.Fatal("旧图校验缓存与图片来源不符")
 		}
 	}
