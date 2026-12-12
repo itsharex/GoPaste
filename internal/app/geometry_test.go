@@ -146,6 +146,44 @@ func TestBarResizeLayout(t *testing.T) {
 	}
 }
 
+// TestBarResizeScrollAnchor 验证连续缩放保持中间记录的相对位置和末屏的右边界
+func TestBarResizeScrollAnchor(t *testing.T) {
+	a := NewApp()
+	defer a.cancel()
+	var records []*types.Record
+	for i := range 120 {
+		id := fmt.Sprintf("item-%03d", i)
+		records = append(records, &types.Record{ID: id, Kind: types.KindText, Text: id})
+	}
+	initTestStore(t, a, records...)
+	tt := ui.NewTester(func() { a.barStrip(pal()) }, 1180, barHeight)
+	defer tt.Close()
+	for _, atEnd := range []bool{false, true} {
+		const index = 67.25
+		x := float32(index * (cardW + cardGap))
+		if atEnd {
+			x = a.strip.MaxX()
+		}
+		a.scrollStrip(x)
+		tt.Frame()
+		for _, h := range []float32{244, 280, 364, 418, 340, 256, barHeight} {
+			tt.Resize(1180, h)
+			tt.Frame()
+			got := a.strip.X()
+			if atEnd {
+				if got != a.strip.MaxX() || !tt.HasText("item-119") {
+					t.Fatalf("高度 %v 时末条离开视口，位置 %v，上限 %v", h, got, a.strip.MaxX())
+				}
+				continue
+			}
+			width, _ := a.barCardSize(h)
+			if math.Abs(float64(got-index*(width+cardGap))) > 0.1 || !tt.HasText("item-067") {
+				t.Fatalf("高度 %v 时记录位置漂移到 %v", h, got/(width+cardGap))
+			}
+		}
+	}
+}
+
 // TestPasteAsAnchor 验证粘贴格式菜单锚点跟随选中记录、滚动、窗口尺寸及预览区域
 func TestPasteAsAnchor(t *testing.T) {
 	for _, form := range []int{formBar, formPanel} {

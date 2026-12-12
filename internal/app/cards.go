@@ -168,7 +168,8 @@ func (a *App) barCard(r *types.Record, i int, selected *ui.Selector[int]) {
 	p := pal()
 	kc := p.muted
 	width, cardHeight := a.barCardSize(ui.Current().Size().Peek().Height)
-	card := ui.Column().Style(style.Width(width), style.Height(cardHeight), style.Radius(12), style.Overflow(style.Clip), style.Cursor(style.CursorPointer), style.NoShrink(true)).Focusable()
+	// 外层只绘制圆角背景和边框，避免滚动时与内部图片的圆角叠加生成整张卡片的遮罩
+	card := ui.Column().Style(style.Width(width), style.Height(cardHeight), style.Radius(12), style.Cursor(style.CursorPointer), style.NoShrink(true)).Focusable()
 	a.followSelection(card, selected, i)
 	border := float32(2)
 	if a.settings.Theme == themeGlass {
@@ -183,7 +184,8 @@ func (a *App) barCard(r *types.Record, i int, selected *ui.Selector[int]) {
 	card.ContextMenu(func(m *ui.Menu) { a.cardMenu(m, r) })
 	a.recordDrag(card, r)
 	card.Children(func() {
-		ui.Column().Style(style.Padding(8, 9), style.Gap(5), style.Grow(1)).Children(func() {
+		// 在边框内用矩形裁剪长文本和多文件内容
+		ui.Column().Style(style.Padding(8, 9), style.Gap(5), style.Grow(1), style.Overflow(style.Clip)).Children(func() {
 			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 				ui.Column().Style(style.Grow(1), style.Gap(2)).Children(func() {
 					ui.Text(kindLabel(r.Kind)).Style(style.FontSize(11), style.FontWeight(style.Bold), style.TextColor(kc))

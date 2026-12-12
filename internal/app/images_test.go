@@ -53,6 +53,58 @@ func TestImageBudget(t *testing.T) {
 	}
 }
 
+// TestThumbnailTextureReuse 验证只有即将淘汰且全部卡片都已卸载的同尺寸图片可复用
+func TestThumbnailTextureReuse(t *testing.T) {
+	a := NewApp()
+	defer a.cancel()
+	a.post = func(func()) { t.Fatal("缓存命中时不应重新解码") }
+	size := image.Pt(512, 512)
+	base := bitmapKey{name: "shared", side: size.X}
+	next := bitmapKey{name: "next", side: size.X}
+	old := a.images.put(base, ui.NewBitmap(image.NewRGBA(image.Rectangle{Max: size})))
+	if a.reusableThumbnail(next, size) != nil {
+		t.Fatal("预算充足时不应覆盖旧图")
+	}
+	visible := ui.NewSignal(2)
+	tt := ui.NewTester(func() {
+		for i := range 2 {
+			ui.Show(func() bool { return i < visible.Get() }, func() {
+				a.cardBitmap(base.name, 512, func(b *ui.Bitmap) { ui.Image(b) })
+			})
+		}
+	}, 180, 120)
+	defer tt.Close()
+	// 填满现有预算，让共享图和文件图标依次成为最久未使用项
+	icon := bitmapKey{name: fileIconPrefix + "sample"}
+	a.images.put(icon, ui.NewBitmap(image.NewRGBA(image.Rectangle{Max: size})))
+	for i := 2; i < thumbnailBudget/bitmapBytes(old); i++ {
+		a.images.put(bitmapKey{name: fmt.Sprint(i)}, ui.NewBitmap(image.NewRGBA(image.Rectangle{Max: size})))
+	}
+	visible.Set(1)
+	tt.Frame()
+	if a.reusableThumbnail(next, size) != nil {
+		t.Fatal("仍有一张卡片显示旧图时不能复用纹理")
+	}
+	visible.Set(0)
+	tt.Frame()
+	if len(a.thumbs.mounted) != 0 || a.reusableThumbnail(next, image.Pt(512, 511)) != nil || a.reusableThumbnail(base, size) != nil {
+		t.Fatal("卸载未清理引用，或错误复用了不同尺寸和原键替换的纹理")
+	}
+	img := image.NewRGBA(image.Rectangle{Max: size})
+	red := color.RGBA{R: 255, A: 255}
+	draw.Draw(img, img.Bounds(), image.NewUniform(red), image.Point{}, draw.Src)
+	if b := a.cacheThumbnail(next, img); b != old || a.images.items[base.name] != nil || a.images.bytes > thumbnailBudget {
+		t.Fatal("同尺寸离屏纹理未正确移交给新缓存项")
+	}
+	rendered := ui.Render(func() { ui.Image(old) }, 16, 16, 1)
+	if got := color.RGBAModel.Convert(rendered.At(8, 8)); got != red {
+		t.Fatal("复用后仍显示旧图像素")
+	}
+	if a.images.order.Back() != a.images.items[icon.name] || a.reusableThumbnail(base, size) != nil {
+		t.Fatal("预览或设置引用的文件图标不能被缩略图覆盖")
+	}
+}
+
 // TestImageSizesAndLifetime 验证屏幕倍率、预览预算及关闭与隐藏后的缓存释放
 func TestImageSizesAndLifetime(t *testing.T) {
 	st, err := openTestStore(t.TempDir())
@@ -441,8 +493,8 @@ func TestQueuedThumbnails(t *testing.T) {
 	stale := receive()
 	visible.Set(false)
 	tt.Frame()
-	if len(a.thumbs.pending) != 0 {
-		t.Fatal("已离开视口的卡片仍保留请求")
+	if len(a.thumbs.pending) != 0 || len(a.thumbs.mounted) != 0 {
+		t.Fatal("已离开视口的卡片仍保留请求或引用")
 	}
 	visible.Set(true)
 	tt.Frame()
@@ -452,7 +504,7 @@ func TestQueuedThumbnails(t *testing.T) {
 	}
 	receive()()
 	tt.Frame()
-	if len(a.images.items) != 1 || rendered != 2 || a.thumbs.active {
+	if len(a.images.items) != 1 || rendered != 2 || a.thumbs.active || a.thumbs.mounted[name] != 2 {
 		t.Fatalf("没有同时更新两张卡片 %d", rendered)
 	}
 	a.releaseImages()

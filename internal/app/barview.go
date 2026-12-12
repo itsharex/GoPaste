@@ -46,9 +46,14 @@ func (a *App) barHeader(p palette) {
 	})
 }
 
-// barCardSize 根据贴边窗口高度计算等比缩放的卡片宽高
+// barCardSize 在事件和卡片构建期间读取当前预览状态，不额外订阅变化
 func (a *App) barCardSize(height float32) (width, cardHeight float32) {
-	if a.preview.Peek() {
+	return barCardDimensions(height, a.preview.Peek())
+}
+
+// barCardDimensions 扣除预览区后按贴边窗口高度等比缩放卡片
+func barCardDimensions(height float32, preview bool) (width, cardHeight float32) {
+	if preview {
 		height -= barPreview
 	}
 	cardHeight = max(cardH, height-barHeight+cardH)
@@ -85,14 +90,26 @@ func (a *App) barStrip(p palette) {
 		})
 		ui.Watch(a.strip.X, func(offset, _ float32) { a.stripOffset.Set(offset) })
 		scroll.Children(func() {
-			ui.DynamicOn(func() float32 {
-				height := c.Size().Get().Height
-				if a.preview.Get() {
-					height -= barPreview
+			cardWidth := ui.NewMemo(func() float32 {
+				width, _ := barCardDimensions(c.Size().Get().Height, a.preview.Get())
+				return width
+			})
+			// 按首张卡片的位置换算偏移，避免缩放时扫过无关记录并重复加载图片
+			ui.Watch(cardWidth.Get, func(width, previous float32) {
+				x := a.stripOffset.Peek()
+				if previous == 0 || x == 0 {
+					return
 				}
-				return height
-			}, func(_ float32) {
-				width, _ := a.barCardSize(c.Size().Peek().Height)
+				step := width + cardGap
+				end := max(0, float32(len(a.vis.Peek()))*step-cardGap-(c.Size().Peek().Width-36))
+				// 已经滚到末尾时保持最后一张卡片完整可见
+				if x == a.strip.MaxX() {
+					a.scrollStrip(end)
+				} else {
+					a.scrollStrip(min(end, x/(previous+cardGap)*step))
+				}
+			})
+			ui.DynamicOn(cardWidth.Get, func(width float32) {
 				step := width + cardGap
 				// 仅在可见区越过卡片边界时更新行，保留仍在范围内的卡片
 				type span struct{ first, last int }

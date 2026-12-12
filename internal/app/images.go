@@ -18,6 +18,8 @@ import (
 )
 
 const (
+	// fileIconPrefix 标记文件和应用图标，预览和设置窗口也会直接引用这些位图
+	fileIconPrefix = "file:"
 	// thumbnailBudget 限制缩略图与图标及其缩小层级的解码缓存
 	thumbnailBudget = 12 << 20
 	// thumbnailMaxItems 限制小图与加载失败条目占用的索引空间
@@ -195,7 +197,7 @@ func (a *App) fileIcon(path string) *ui.Bitmap {
 	if path == "" || !shellReady {
 		return nil
 	}
-	key := bitmapKey{name: "file:" + path, side: a.imagePixels(40)}
+	key := bitmapKey{name: fileIconPrefix + path, side: a.imagePixels(40)}
 	if b, ok := a.images.get(key); ok {
 		return b
 	}
