@@ -157,7 +157,7 @@ func NewApp() *App {
 		cancel:               cancel,
 		imageScale:           1,
 		legacyPNGs:           make(map[string]bool),
-		previews:             previewQueue{pending: make(map[string]string)},
+		previews:             previewQueue{pending: make(map[string]string), running: make(map[string]*previewJob)},
 		settingsPage:         ui.NewSignal("general"),
 		sel:                  ui.NewSignal(0),
 		query:                ui.NewSignal(""),
@@ -658,7 +658,9 @@ func (a *App) setSetting(fn func(*types.Settings)) {
 			log.Print("login item: ", err)
 		}
 	}
-	if next.LinkPreview && !prev.LinkPreview {
+	if prev.LinkPreview && !next.LinkPreview {
+		a.stopLinkPreviews()
+	} else if next.LinkPreview && !prev.LinkPreview {
 		a.scheduleLinkPreviews()
 	}
 	if next.Paused != prev.Paused || next.Hotkey != prev.Hotkey {

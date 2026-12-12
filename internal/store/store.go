@@ -2,6 +2,7 @@
 package store
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
@@ -417,6 +418,34 @@ func (s *Store) Update(id string, fn func(*types.Record)) (*types.Record, bool) 
 func (s *Store) UpdatePreview(id string, data []byte, ext string, fn func(*types.Record)) (*types.Record, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.updatePreviewLocked(id, data, ext, fn)
+}
+
+// CanFetchPreview 在开始网络请求前检查链接是否仍需要预览
+func (s *Store) CanFetchPreview(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pendingPreviewLocked(id)
+}
+
+// pendingPreviewLocked 使用常驻元数据检查开关、记录类型和完成状态
+func (s *Store) pendingPreviewLocked(id string) bool {
+	r := s.byID[id]
+	return !s.closed && s.settings.LinkPreview && r != nil && r.Kind == types.KindLink && r.PreviewState == ""
+}
+
+// CompleteLinkPreview 在同一把写锁下检查任务与设置，拒绝关闭开关后才到达的结果
+func (s *Store) CompleteLinkPreview(ctx context.Context, id string, data []byte, ext string, fn func(*types.Record)) (*types.Record, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ctx.Err() != nil || !s.pendingPreviewLocked(id) {
+		return nil, false, nil
+	}
+	return s.updatePreviewLocked(id, data, ext, fn)
+}
+
+// updatePreviewLocked 在写锁内应用记录修改并提交预览资源与容量清理
+func (s *Store) updatePreviewLocked(id string, data []byte, ext string, fn func(*types.Record)) (*types.Record, bool, error) {
 	if s.closed {
 		return nil, false, fs.ErrClosed
 	}

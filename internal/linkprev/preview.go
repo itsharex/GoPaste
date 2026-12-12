@@ -7,6 +7,10 @@ import (
 	"context"
 	"errors"
 	"html"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
 	"net/http"
 	"net/url"
@@ -14,6 +18,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	_ "golang.org/x/image/webp"
 )
 
 var (
@@ -121,20 +127,21 @@ func DownloadImage(ctx context.Context, raw string) ([]byte, string, error) {
 	if !strings.HasPrefix(ctype, "image/") {
 		return nil, "", errors.New("link preview: not an image")
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	// 多读取一个字节以区分刚好达到上限与被截断的响应
+	const maxImageBytes = 4 << 20
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxImageBytes+1))
 	if err != nil {
 		return nil, "", err
 	}
-	ext := "jpg"
-	switch {
-	case strings.Contains(ctype, "png"):
-		ext = "png"
-	case strings.Contains(ctype, "gif"):
-		ext = "gif"
-	case strings.Contains(ctype, "webp"):
-		ext = "webp"
-	case strings.Contains(ctype, "svg"):
-		ext = "svg"
+	if len(data) > maxImageBytes {
+		return nil, "", errors.New("link preview: image exceeds limit")
+	}
+	_, ext, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, "", err
+	}
+	if ext == "jpeg" {
+		ext = "jpg"
 	}
 	return data, ext, nil
 }

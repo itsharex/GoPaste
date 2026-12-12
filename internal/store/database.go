@@ -335,11 +335,11 @@ func (s *Store) Summaries(ids []string) ([]*types.Record, error) {
 	return s.readRecordsLocked("summary", "WHERE id IN ("+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+")", args...)
 }
 
-// PendingLinks 返回尚未获取预览的完整链接记录
+// PendingLinks 仅调取尚未完成预览的记录标识与地址，避免载入正文
 func (s *Store) PendingLinks() ([]*types.Record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.readRecordsLocked("payload", `WHERE kind='link' AND coalesce(json_extract(meta,'$.previewState'),'')=''`)
+	return s.readRecordsLocked(`json_object('id',id,'kind',kind,'url',json_extract(payload,'$.url'))`, `WHERE kind='link' AND coalesce(json_extract(meta,'$.previewState'),'')=''`)
 }
 
 // queryClause 使用参数化 SQL 保留 Unicode 子串和智能列表匹配规则

@@ -17,8 +17,25 @@ import (
 type previewQueue struct {
 	mu      sync.Mutex
 	pending map[string]string
+	// running 保存本轮已经领取的任务，关闭预览时统一取消
+	running map[string]*previewJob
 	active  int
 	wg      sync.WaitGroup
+}
+
+// previewJob 标识单次在途请求，防止过期任务清理重新开启后的任务
+type previewJob struct{ cancel context.CancelFunc }
+
+// stopLinkPreviews 丢弃待办任务并中止当前请求，未完成的记录仍保持待抓取状态
+func (a *App) stopLinkPreviews() {
+	q := &a.previews
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	clear(q.pending)
+	for _, job := range q.running {
+		job.cancel()
+	}
+	clear(q.running)
 }
 
 // scheduleLinkPreviews 调度尚未获取标题与图片的链接预览
@@ -43,7 +60,7 @@ func (a *App) queueLinkPreview(id, url string) {
 	q := &a.previews
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if a.ctx.Err() != nil {
+	if a.ctx.Err() != nil || q.running[id] != nil {
 		return
 	}
 	q.pending[id] = url
@@ -73,40 +90,48 @@ func (a *App) runLinkPreviews() {
 	}
 }
 
-// fetchPreview 获取链接标题与图片，退出中断的任务保留加载状态供重启恢复
+// fetchPreview 仅在内存中标记下载中的链接，取消或退出时无需还原数据库
 func (a *App) fetchPreview(id, url string) {
-	if a.ctx.Err() != nil || !a.st.Settings().LinkPreview {
+	q := &a.previews
+	q.mu.Lock()
+	if q.running[id] != nil || a.ctx.Err() != nil {
+		q.mu.Unlock()
 		return
 	}
-	started := false
-	_, ok := a.st.Update(id, func(r *types.Record) {
-		if r.PreviewState == "" {
-			r.PreviewState = "loading"
-			started = true
+	task, stop := context.WithCancel(a.ctx)
+	job := &previewJob{cancel: stop}
+	q.running[id] = job
+	q.mu.Unlock()
+	defer func() {
+		stop()
+		q.mu.Lock()
+		if q.running[id] == job {
+			delete(q.running, id)
 		}
-	})
-	if !ok || !started {
+		q.mu.Unlock()
+	}()
+	if !a.st.CanFetchPreview(id) {
 		return
 	}
-	a.refresh()
-
-	ctx, cancel := context.WithTimeout(a.ctx, 12*time.Second)
+	ctx, cancel := context.WithTimeout(task, 12*time.Second)
 	defer cancel()
 	res, err := linkprev.Fetch(ctx, url)
+	if task.Err() != nil {
+		return
+	}
 	if err != nil {
-		if a.ctx.Err() != nil {
-			return
+		_, _, err = a.st.CompleteLinkPreview(task, id, nil, "", func(r *types.Record) { r.PreviewState = "failed" })
+		if err != nil && !errors.Is(err, fs.ErrClosed) {
+			log.Print("saving failed preview: ", err)
 		}
-		a.st.Update(id, func(r *types.Record) { r.PreviewState = "failed" })
-		a.refresh()
 		return
 	}
 	var image []byte
 	var ext string
-	if res.ImageURL != "" {
+	if res.ImageURL != "" && ctx.Err() == nil {
 		image, ext, _ = linkprev.DownloadImage(ctx, res.ImageURL)
 	}
-	if a.ctx.Err() != nil {
+	if task.Err() != nil {
 		return
 	}
 	apply := func(r *types.Record) {
@@ -118,15 +143,17 @@ func (a *App) fetchPreview(id, url string) {
 		}
 		r.PreviewState = "done"
 	}
-	_, _, err = a.st.UpdatePreview(id, image, ext, apply)
+	_, saved, err := a.st.CompleteLinkPreview(task, id, image, ext, apply)
 	if len(image) > 0 && errors.Is(err, store.ErrHistoryLimit) {
-		_, _, err = a.st.UpdatePreview(id, nil, "", apply)
+		_, saved, err = a.st.CompleteLinkPreview(task, id, nil, "", apply)
 	}
 	if errors.Is(err, store.ErrHistoryLimit) {
-		_, _, err = a.st.UpdatePreview(id, nil, "", func(r *types.Record) { r.PreviewState = "failed" })
+		_, saved, err = a.st.CompleteLinkPreview(task, id, nil, "", func(r *types.Record) { r.PreviewState = "failed" })
 	}
 	if err != nil && !errors.Is(err, fs.ErrClosed) {
 		log.Print("saving link preview: ", err)
 	}
-	a.refresh()
+	if saved {
+		a.refresh()
+	}
 }

@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"image"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"gopaste/internal/linkprev"
 	"gopaste/internal/types"
 )
 
@@ -59,6 +61,7 @@ func TestLinkPreviewStorageLimit(t *testing.T) {
 
 // TestLinkPreviewConcurrency 验证链接标题与图片请求共用两个并发名额
 func TestLinkPreviewConcurrency(t *testing.T) {
+	thumbnail := encodePNG(image.NewRGBA(image.Rect(0, 0, 2, 2)))
 	var active, peak atomic.Int32
 	entered := make(chan struct{}, 16)
 	gate := make(chan struct{})
@@ -71,7 +74,7 @@ func TestLinkPreviewConcurrency(t *testing.T) {
 		<-gate
 		if r.URL.Path == "/image" {
 			w.Header().Set("Content-Type", "image/png")
-			w.Write([]byte("image"))
+			w.Write(thumbnail)
 			return
 		}
 		fmt.Fprint(w, `<title>Example</title><meta property="og:image" content="/image">`)
@@ -234,5 +237,64 @@ func TestLinkPreviewDiscardedResults(t *testing.T) {
 				t.Fatalf("产生重复请求或孤立图片：pages=%d images=%d files=%d err=%v", pages.Load(), images.Load(), len(entries), err)
 			}
 		})
+	}
+}
+
+// TestDisableLinkPreview 验证关闭开关取消在途请求，重新开启后能再次获取同一条记录
+func TestDisableLinkPreview(t *testing.T) {
+	entered := make(chan struct{})
+	var calls, images atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/image" {
+			images.Add(1)
+			return
+		}
+		if calls.Add(1) == 1 {
+			close(entered)
+			<-r.Context().Done()
+		}
+		fmt.Fprint(w, `<title>example</title><meta property="og:image" content="/image">`)
+	}))
+	defer server.Close()
+	a := NewApp()
+	defer a.cancel()
+	a.settings = types.DefaultSettings()
+	initTestStore(t, a, &types.Record{ID: "one", Kind: types.KindLink, URL: server.URL})
+	a.scheduleLinkPreviews()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("请求未开始")
+	}
+	a.setSetting(func(s *types.Settings) { s.LinkPreview = false })
+	a.previews.wg.Wait()
+	r, ok := a.st.Get("one")
+	if !ok || r.PreviewState != "" || r.Title != "" || images.Load() != 0 {
+		t.Fatal("关闭预览后仍有图片请求或更新")
+	}
+	a.setSetting(func(s *types.Settings) { s.LinkPreview = true })
+	a.previews.wg.Wait()
+	r, ok = a.st.Get("one")
+	if !ok || r.PreviewState != "done" || r.Title != "example" || images.Load() != 1 {
+		t.Fatal("重新开启后未恢复任务")
+	}
+}
+
+// TestInvalidPreviewImage 验证超长与伪造图片响应均不会作为图片返回
+func TestInvalidPreviewImage(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		if r.URL.Path == "/large" {
+			w.Write(encodePNG(image.NewRGBA(image.Rect(0, 0, 2, 2))))
+			w.Write(make([]byte, 4<<20))
+			return
+		}
+		fmt.Fprint(w, "invalid")
+	}))
+	defer server.Close()
+	for _, path := range []string{"/large", "/invalid"} {
+		if data, _, err := linkprev.DownloadImage(t.Context(), server.URL+path); err == nil || len(data) != 0 {
+			t.Fatal("无效预览被接受", path)
+		}
 	}
 }
