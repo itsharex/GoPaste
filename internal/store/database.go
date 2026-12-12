@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -11,6 +12,10 @@ import (
 
 	"gopaste/internal/types"
 )
+
+// recordBytesSQL 按数据库字段实际编码长度计算单条记录占用，供加载和批量修改共用
+const recordBytesSQL = `octet_length(id) + octet_length(kind) + octet_length(list_id) + ? +
+ octet_length(meta) + octet_length(summary) + octet_length(payload) + octet_length(search) + octet_length(extensions)`
 
 // openDatabase 创建数据库并将旧版历史与设置一次性原子迁移
 func (s *Store) openDatabase() (version int, err error) {
@@ -104,10 +109,7 @@ func (s *Store) openDatabase() (version int, err error) {
 		WHERE json_extract(meta,'$.previewState')='loading'`); err != nil {
 		return 0, err
 	}
-	rows, err := s.db.Query(`SELECT meta, position,
-		octet_length(id) + octet_length(kind) + octet_length(list_id) + ? +
-		octet_length(meta) + octet_length(summary) + octet_length(payload) + octet_length(search) + octet_length(extensions)
-		FROM records ORDER BY position DESC`, positionBytes)
+	rows, err := s.db.Query("SELECT meta, position, "+recordBytesSQL+" FROM records ORDER BY position DESC", positionBytes)
 	if err != nil {
 		return 0, err
 	}
@@ -249,6 +251,11 @@ func (s *Store) readRecordsLocked(column, clause string, args ...any) ([]*types.
 
 // commitLocked 原子保存附加语句、记录与顺序，成功后更新元数据并回收资源
 func (s *Store) commitLocked(next []*types.Record, row *recordRow, statements ...statement) error {
+	return s.commitTxLocked(nil, next, row, statements...)
+}
+
+// commitTxLocked 沿用已有事务或在需要写入时新建事务，提交前不替换内存索引
+func (s *Store) commitTxLocked(tx *sql.Tx, next []*types.Record, row *recordRow, statements ...statement) error {
 	candidates := references(s.records)
 	if row != nil {
 		for name := range references([]*types.Record{row.record}) {
@@ -279,7 +286,11 @@ func (s *Store) commitLocked(next []*types.Record, row *recordRow, statements ..
 			statements = append(statements, statement{SQL: "DELETE FROM records WHERE id=?", Args: []any{id}})
 		}
 	}
-	if len(statements) > 0 {
+	if tx != nil {
+		if err := commitStatements(tx, statements); err != nil {
+			return err
+		}
+	} else if len(statements) > 0 {
 		if err := transaction(s.db, statements); err != nil {
 			return err
 		}

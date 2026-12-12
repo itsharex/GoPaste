@@ -128,35 +128,22 @@ func (a *App) saveTab(tab types.Tab, name string) error {
 	return nil
 }
 
-// deleteTab 删除列表入口并将普通列表中的记录保留在全部记录中
+// deleteTab 仅在列表与记录归属一起保存成功后切换界面
 func (a *App) deleteTab(tab types.Tab) {
-	if tab.ID == "all" {
+	if tab.ID == "all" || a.st == nil {
 		return
 	}
 	selected := a.currentTab().ID
-	a.setSetting(func(s *types.Settings) {
-		s.CustomTabs = slices.DeleteFunc(slices.Clone(s.CustomTabs), func(t types.Tab) bool { return t.ID == tab.ID })
-	})
-	if a.st != nil {
-		records, err := a.st.IDs(types.Tab{ID: tab.ID}, "")
-		if err != nil {
-			a.storageError(err)
-			return
-		}
-		for _, r := range records {
-			a.st.Update(r.ID, func(r *types.Record) { r.ListID = "" })
-		}
-		a.reload()
+	if err := a.st.DeleteTab(tab.ID); err != nil {
+		a.storageError(err)
+		return
 	}
-	a.tab.Set(0)
-	for i, remaining := range a.tabs() {
-		if remaining.ID == selected {
-			a.tab.Set(i)
-			break
-		}
-	}
+	a.settings = a.st.Settings()
+	index := slices.IndexFunc(a.tabs(), func(t types.Tab) bool { return t.ID == selected })
+	a.tab.Set(max(0, index))
+	a.preferences.Set(a.preferences.Peek() + 1)
+	a.reload()
 	a.resetSelection()
-	a.filtered()
 }
 
 // tabMenu 提供用户列表的编辑与删除操作

@@ -186,6 +186,74 @@ func (s *Store) SetSettings(st types.Settings) error {
 	return err
 }
 
+// DeleteTab 在同一事务中移除列表并解除归属，按最终状态统一裁剪失去保护的记录
+func (s *Store) DeleteTab(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return fs.ErrClosed
+	}
+	settings := s.settings
+	i := slices.IndexFunc(settings.CustomTabs, func(tab types.Tab) bool { return tab.ID == id })
+	if id == "" || id == "all" || i < 0 {
+		return nil
+	}
+	settings.CustomTabs = slices.Delete(slices.Clone(settings.CustomTabs), i, i+1)
+	save, err := settingsStatement(settings)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// 在库内移除三个 JSON 字段，只把新的容量计量读回内存，避免批量加载正文
+	rows, err := tx.Query(`UPDATE records SET list_id='',meta=json_remove(meta,'$.listId'),
+ summary=json_remove(summary,'$.listId'),payload=json_remove(payload,'$.listId')
+ WHERE list_id=? RETURNING id, `+recordBytesSQL, id, positionBytes)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	sizes := make(map[string]int64)
+	for rows.Next() {
+		var recordID string
+		var size int64
+		if err := rows.Scan(&recordID, &size); err != nil {
+			return err
+		}
+		sizes[recordID] = size
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	next := slices.Clone(s.records)
+	for i, r := range next {
+		if r.ListID != id {
+			continue
+		}
+		size, ok := sizes[r.ID]
+		if !ok {
+			return errors.New("store: missing list member")
+		}
+		copy := *r
+		copy.ListID, copy.DatabaseBytes = "", size
+		next[i] = &copy
+	}
+	if len(sizes) > 0 {
+		next, err = s.pruneLocked(next)
+		if err != nil {
+			return err
+		}
+	}
+	if err := s.commitTxLocked(tx, next, nil, save); err != nil {
+		return err
+	}
+	s.settings = settings
+	return nil
+}
+
 // Count 从内存索引读取全部历史记录数
 func (s *Store) Count() int {
 	s.mu.Lock()

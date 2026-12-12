@@ -304,8 +304,18 @@ func (a *App) reload() {
 	}
 	a.lastReload = time.Now()
 	a.settings = a.st.Settings()
+	// 同一筛选条件下后台新增或重排记录时，保持用户选中的记录不变
+	var selected string
+	if i := a.sel.Peek(); i >= 0 && i < len(a.vis.Peek()) && a.filterTab == a.tab.Peek() && a.filterQuery == a.query.Peek() {
+		selected = a.vis.Peek()[i].ID
+	}
 	a.filterValid = false
-	a.filtered()
+	rows := a.filtered()
+	if selected != "" {
+		if i := slices.IndexFunc(rows, func(r *types.Record) bool { return r.ID == selected }); i >= 0 {
+			a.sel.Set(i)
+		}
+	}
 	a.clampSel()
 	if detail := a.detail.Peek(); detail != nil {
 		if r, ok := a.st.Get(detail.ID); ok {

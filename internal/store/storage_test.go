@@ -497,3 +497,58 @@ func TestStorageReplacementAndShrink(t *testing.T) {
 		t.Fatal("缩小容量后未回收旧图与来源图标")
 	}
 }
+
+// TestDeleteTabTransaction 验证删除列表失败时回滚，成功时只按最终状态裁剪并同步全部记录字段
+func TestDeleteTabTransaction(t *testing.T) {
+	s := storageTest(t, 1)
+	settings := s.Settings()
+	settings.MaxRecords = 1
+	settings.CustomTabs = []types.Tab{{ID: "work", Name: "工作"}}
+	if err := s.SetSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"old", "new"} {
+		captureTest(t, s, &types.Record{ID: id, Kind: types.KindText, Text: "<" + id + ">", ListID: "work"}, nil, []byte("shared"))
+	}
+	if _, err := s.db.Exec(`CREATE TEMP TRIGGER interrupt BEFORE UPDATE ON records
+ WHEN old.id='new' AND new.list_id='' BEGIN SELECT raise(ABORT,'interrupted'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteTab("work"); err == nil || len(s.Settings().CustomTabs) != 1 || s.Count() != 2 {
+		t.Fatal("删除失败后内存状态改变")
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := openTestStore(s.Dir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if len(reopened.Settings().CustomTabs) != 1 || reopened.Count() != 2 {
+		t.Fatal("未回滚列表或记录")
+	}
+	for _, r := range reopened.List() {
+		if r.ListID != "work" {
+			t.Fatal("未回滚记录归属")
+		}
+	}
+	if err := reopened.DeleteTab("work"); err != nil {
+		t.Fatal(err)
+	}
+	r, ok := reopened.Get("new")
+	if !ok || r.ListID != "" || reopened.Count() != 1 || len(reopened.Settings().CustomTabs) != 0 {
+		t.Fatal("未按顺序裁剪记录")
+	}
+	summaries, err := reopened.Summaries([]string{"new"})
+	if err != nil || len(summaries) != 1 || summaries[0].ListID != "" {
+		t.Fatal("摘要归属未更新")
+	}
+	row, err := encodeRecord(r)
+	if err != nil || reopened.byID["new"].ListID != "" || row.record.DatabaseBytes != reopened.byID["new"].DatabaseBytes {
+		t.Fatal("元数据或计量未更新")
+	}
+	if _, err := reopened.ReadBlob(r.Source.Icon); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -52,6 +52,11 @@ func transaction(db *sql.DB, statements []statement) error {
 		return err
 	}
 	defer tx.Rollback()
+	return commitStatements(tx, statements)
+}
+
+// commitStatements 执行剩余写入并提交事务，调用方负责失败时回滚
+func commitStatements(tx *sql.Tx, statements []statement) error {
 	for _, stmt := range statements {
 		if _, err := tx.Exec(stmt.SQL, stmt.Args...); err != nil {
 			return err

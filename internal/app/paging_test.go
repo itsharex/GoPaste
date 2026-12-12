@@ -120,3 +120,24 @@ func TestPagedFileTransfer(t *testing.T) {
 		}
 	}
 }
+
+// TestReloadKeepsSelection 验证后台插入与重排时键盘操作仍指向原记录
+func TestReloadKeepsSelection(t *testing.T) {
+	a := NewApp()
+	defer a.cancel()
+	a.settings = types.DefaultSettings()
+	initTestStore(t, a, &types.Record{ID: "a", Kind: types.KindText, Text: "a"}, &types.Record{ID: "b", Kind: types.KindText, Text: "b"})
+	a.sel.Set(1)
+	a.st.Add(&types.Record{ID: "c", Kind: types.KindText, Text: "c"})
+	a.reload()
+	if a.sel.Peek() != 2 || a.selected().ID != "b" {
+		t.Fatal("新增记录改变了选中目标")
+	}
+	if err := a.st.MoveToFront("b"); err != nil {
+		t.Fatal(err)
+	}
+	a.reload()
+	if a.sel.Peek() != 0 || a.selected().ID != "b" {
+		t.Fatal("重排改变了选中目标")
+	}
+}
