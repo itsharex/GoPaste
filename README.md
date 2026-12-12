@@ -82,6 +82,8 @@ On macOS, automatic paste requires permission in **System Settings → Privacy &
 
 Settings has five pages: General, Keyboard Shortcuts, Exclusion Rules, Advanced and About. General contains history limits and the copy sound; Advanced contains paste behavior and data management; About contains the update mirror and automatic updates.
 
+Open **Pause Recording** in the tray menu, the panel’s gear menu, or **Settings → General**. Choose 5 minutes, 30 minutes, 1 hour, or **Forever**. Timed pauses show the resume time and keep the same deadline after sleep or a restart. **Forever** keeps recording paused until you resume it manually. Use the same menu to change the duration or choose **Resume Recording**. GoPaste skips anything copied during the pause.
+
 Select a record and press `Shift+Enter`, or choose **Paste As** from its context menu, to paste in a format supported by that record type. For a Markdown link or file path to an image captured from the clipboard, choose a destination when prompted. GoPaste exports the image there and pastes its path or Markdown link.
 
 Choose **Edit Text** from a record’s context menu or preview to switch between plain and rich text. Press `⌘S` on macOS or `Ctrl+S` on Windows to update the original record, or `Esc` to cancel. Saving as plain text removes formatting.

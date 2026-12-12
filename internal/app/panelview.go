@@ -10,7 +10,6 @@ import (
 
 	"gopaste/internal/locales"
 	"gopaste/internal/store"
-	"gopaste/internal/types"
 )
 
 // panelView 按主题显示记录面板并让整块玻璃顶栏悬浮于滚动列表上方
@@ -107,9 +106,7 @@ func (a *App) settingsButton(p palette) {
 		m.Item(label).OnClick(func() {
 			a.later(func() { a.setForm(form) })
 		})
-		m.Item(locales.PauseRecording()).Checked(a.settings.Paused).OnClick(func() {
-			a.setSetting(func(s *types.Settings) { s.Paused = !s.Paused })
-		})
+		m.Submenu(locales.PauseRecording(), a.pauseMenu).Subtitle(a.pauseSummary())
 	})
 }
 
@@ -318,7 +315,13 @@ func (a *App) statusRow(p palette) {
 		})
 		ui.Spacer()
 		ui.Show(func() bool { a.preferences.Get(); return a.settings.Paused }, func() {
-			ui.Text(locales.RecordingPaused()).Style(style.FontSize(10.5), style.TextColor(p.muted))
+			ui.Text(func() string {
+				a.preferences.Get()
+				if deadline := a.pauseDeadline(); deadline != "" {
+					return deadline
+				}
+				return locales.RecordingPaused()
+			}).Style(style.FontSize(10.5), style.TextColor(p.muted))
 		})
 		ui.Show(func() bool { a.preferences.Get(); return a.needsAccess() }, func() {
 			warn := ui.Row().Style(style.Gap(4), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable()

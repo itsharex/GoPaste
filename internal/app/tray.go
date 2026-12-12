@@ -8,7 +8,6 @@ import (
 
 	"gopaste/internal/assets"
 	"gopaste/internal/locales"
-	"gopaste/internal/types"
 )
 
 // setUpTray 创建菜单栏或通知区域图标并绑定常用设置菜单
@@ -28,6 +27,23 @@ func (a *App) setUpTray() {
 	a.refreshTray()
 }
 
+// trayPauseMenu 与面板共用暂停时长，暂停后将恢复入口放在子菜单首位
+func (a *App) trayPauseMenu() *mygo.MenuItem {
+	item := &mygo.MenuItem{Label: locales.PauseRecording(), Subtitle: a.pauseSummary()}
+	if a.settings.Paused {
+		item.Submenu = []*mygo.MenuItem{
+			{Label: locales.ResumeRecording(), Click: func(*mygo.MenuItem, *mygo.Window) { a.setRecordingPaused(false, 0) }},
+			mygo.Separator(),
+		}
+	}
+	for _, option := range pauseDurations() {
+		item.Submenu = append(item.Submenu, &mygo.MenuItem{Label: option.label, Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.setRecordingPaused(true, option.duration)
+		}})
+	}
+	return item
+}
+
 // refreshTray 更新面板、记录偏好与软件更新菜单
 func (a *App) refreshTray() {
 	if a.tray == nil {
@@ -44,11 +60,7 @@ func (a *App) refreshTray() {
 		{Label: locales.PointerPanel(), Type: mygo.MenuItemRadio, Checked: a.form.Peek() == formPanel,
 			Click: func(*mygo.MenuItem, *mygo.Window) { a.setForm(formPanel) }},
 		mygo.Separator(),
-		{Label: locales.PauseRecording(), Type: mygo.MenuItemCheckbox, Checked: a.settings.Paused,
-			Click: func(it *mygo.MenuItem, _ *mygo.Window) {
-				paused := it.Checked
-				a.setSetting(func(s *types.Settings) { s.Paused = paused })
-			}},
+		a.trayPauseMenu(),
 		mygo.Separator(),
 		{Label: locales.ClearHistory(), Click: func(*mygo.MenuItem, *mygo.Window) {
 			res, err := mygo.Dialog.Message(mygo.MessageOptions{

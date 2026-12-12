@@ -131,6 +131,8 @@ type Settings struct {
 	RetentionDays   int  `json:"retentionDays"`
 	LaunchAtLogin   bool `json:"launchAtLogin"`
 	Paused          bool `json:"paused"`
+	// PauseUntil 以 Unix 毫秒记录恢复时刻，暂停时为零表示等待手动恢复
+	PauseUntil int64 `json:"pauseUntil,omitempty"`
 	// CopySound 控制成功记录复制内容后是否播放系统提示音
 	CopySound bool `json:"copySound"`
 	// UpdateMirror 保存更新检查与下载使用的 GitHub 镜像前缀，留空时直连

@@ -62,11 +62,13 @@ type App struct {
 	cancel context.CancelFunc
 	// watchDone 在采集线程结束后关闭
 	watchDone <-chan struct{}
-	st        *store.Store
-	watch     *clip.Watcher
-	win       *mygo.Window
-	setWin    *mygo.Window
-	tray      *mygo.Tray
+	// pauseTimer 只在限时暂停期间等待恢复，手动暂停无需计时
+	pauseTimer *time.Timer
+	st         *store.Store
+	watch      *clip.Watcher
+	win        *mygo.Window
+	setWin     *mygo.Window
+	tray       *mygo.Tray
 
 	settings types.Settings
 
@@ -257,6 +259,9 @@ func (a *App) ready() {
 	})
 	a.win.OnResize(a.resize)
 	a.place(true)
+	// 先处理关机期间已到期的暂停，再按最新状态启动剪贴板监听
+	a.syncPauseTimer()
+	mygo.Power.OnResume(a.syncPauseTimer)
 	a.setUpTray()
 
 	a.watch = clip.New(st, func(rec *types.Record) {
@@ -293,6 +298,9 @@ func (a *App) ready() {
 func (a *App) shutdown() {
 	a.flushResize()
 	a.cancel()
+	if a.pauseTimer != nil {
+		a.pauseTimer.Stop()
+	}
 	a.releaseImages()
 	if a.tray != nil {
 		a.tray.Destroy()
@@ -726,7 +734,10 @@ func (a *App) setSetting(fn func(*types.Settings)) error {
 	if next.Paused != prev.Paused && a.watch != nil {
 		a.watch.SetPaused(next.Paused)
 	}
-	if next.Paused != prev.Paused || next.Hotkey != prev.Hotkey {
+	if next.PauseUntil != prev.PauseUntil {
+		a.syncPauseTimer()
+	}
+	if next.Paused != prev.Paused || next.PauseUntil != prev.PauseUntil || next.Hotkey != prev.Hotkey {
 		a.refreshTray()
 	}
 	a.preferences.Set(a.preferences.Peek() + 1)

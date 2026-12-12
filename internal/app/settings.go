@@ -213,13 +213,13 @@ func (a *App) settingsHistory(p palette) {
 			ui.Divider()
 			a.settingSwitch(p, locales.CopySound(), "", func(s *types.Settings) *bool { return &s.CopySound })
 			ui.Divider()
+			// 用一个菜单显示暂停状态，并同步托盘与面板修改的期限
 			settingRow(p, locales.PauseRecording(), "", func() {
-				paused := ui.NewSignal(a.settings.Paused)
-				ui.Watch(func() bool { a.preferences.Get(); return a.settings.Paused }, func(v, _ bool) { paused.Set(v) })
-				a.themeSwitch(paused).Label(locales.PauseRecording()).OnChange(func() {
-					if err := a.setSetting(func(s *types.Settings) { s.Paused = paused.Peek() }); err != nil {
-						paused.Set(a.settings.Paused)
+				ui.DynamicOn(func() string { a.preferences.Get(); return a.pauseSummary() }, func(label string) {
+					if label == "" {
+						label = locales.NotPaused()
 					}
+					a.themeControl(ui.MenuButton(label, a.pauseMenu)).Label(locales.PauseRecording())
 				})
 			})
 		})

@@ -401,7 +401,11 @@ func TestPanelSettingsMenu(t *testing.T) {
 					if err := tt.Click(locales.Settings()); err != nil {
 						t.Fatal(err)
 					}
-					if err := tt.ChooseMenuItem(locales.PauseRecording()); err != nil {
+					action := locales.Forever()
+					if !paused {
+						action = locales.ResumeRecording()
+					}
+					if err := tt.ChooseMenuItem(locales.PauseRecording(), action); err != nil {
 						t.Fatal(err)
 					}
 					if a.settings.Paused != paused || a.st.Settings().Paused != paused {

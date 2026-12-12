@@ -779,6 +779,78 @@ func (msgs Messages) PauseRecording() string {
 	return Catalog.Format(msgs.locale, "pauseRecording", nil)
 }
 
+// ResumeRecording says "恢复记录"
+// in the language the app shows.
+func ResumeRecording() string {
+	return i18n.Say(func(l string) string { return In(l).ResumeRecording() })
+}
+
+// ResumeRecording says "恢复记录"
+// in the language of msgs.
+func (msgs Messages) ResumeRecording() string {
+	return Catalog.Format(msgs.locale, "resumeRecording", nil)
+}
+
+// NotPaused says "未暂停"
+// in the language the app shows.
+func NotPaused() string {
+	return i18n.Say(func(l string) string { return In(l).NotPaused() })
+}
+
+// NotPaused says "未暂停"
+// in the language of msgs.
+func (msgs Messages) NotPaused() string {
+	return Catalog.Format(msgs.locale, "notPaused", nil)
+}
+
+// PauseFiveMinutes says "5 分钟"
+// in the language the app shows.
+func PauseFiveMinutes() string {
+	return i18n.Say(func(l string) string { return In(l).PauseFiveMinutes() })
+}
+
+// PauseFiveMinutes says "5 分钟"
+// in the language of msgs.
+func (msgs Messages) PauseFiveMinutes() string {
+	return Catalog.Format(msgs.locale, "pauseFiveMinutes", nil)
+}
+
+// PauseThirtyMinutes says "30 分钟"
+// in the language the app shows.
+func PauseThirtyMinutes() string {
+	return i18n.Say(func(l string) string { return In(l).PauseThirtyMinutes() })
+}
+
+// PauseThirtyMinutes says "30 分钟"
+// in the language of msgs.
+func (msgs Messages) PauseThirtyMinutes() string {
+	return Catalog.Format(msgs.locale, "pauseThirtyMinutes", nil)
+}
+
+// PauseOneHour says "1 小时"
+// in the language the app shows.
+func PauseOneHour() string {
+	return i18n.Say(func(l string) string { return In(l).PauseOneHour() })
+}
+
+// PauseOneHour says "1 小时"
+// in the language of msgs.
+func (msgs Messages) PauseOneHour() string {
+	return Catalog.Format(msgs.locale, "pauseOneHour", nil)
+}
+
+// PausedUntil says "暂停至 {date, time, short}"
+// in the language the app shows.
+func PausedUntil(date time.Time) string {
+	return i18n.Say(func(l string) string { return In(l).PausedUntil(date) })
+}
+
+// PausedUntil says "暂停至 {date, time, short}"
+// in the language of msgs.
+func (msgs Messages) PausedUntil(date time.Time) string {
+	return Catalog.Format(msgs.locale, "pausedUntil", map[string]any{"date": date})
+}
+
 // CopySound says "复制时播放提示音"
 // in the language the app shows.
 func CopySound() string {
