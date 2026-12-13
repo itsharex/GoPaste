@@ -2,12 +2,12 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/richtext"
 
 	"gopaste/internal/types"
 )
@@ -18,24 +18,21 @@ func TestEditFullText(t *testing.T) {
 	a.settings = types.DefaultSettings()
 	a.settings.LinkPreview = false
 	text := strings.Repeat("正文", 600) + "末尾"
-	html := "<b style='color:red'>" + text + "</b>"
+	html := "<b style='color:red'>网页中的显示文字</b>"
 	initTestStore(t, a, &types.Record{ID: "note", Kind: types.KindText, Text: text, HTML: html})
 	a.editText(a.selected())
 	d := a.prompt.Peek().draft
-	if d.doc.Text().PlainText() != text || !d.doc.Text().AttributesAt(0).Bold() {
-		t.Fatal("编辑的富文本被摘要截断或缺失样式")
+	if d.plain.Peek() != text {
+		t.Fatal("草稿没有使用完整的原始纯文本")
 	}
 	a.acceptPrompt()
-	if got, _ := a.st.Get("note"); got.HTML != html {
+	if got, _ := a.st.Get("note"); got.HTML != html || got.Text != text {
 		t.Fatal("未修改的内容被重新编码")
 	}
 	a.query.Set("末尾")
 	a.filtered()
 	a.editText(a.selected())
-	d = a.prompt.Peek().draft
-	d.mode.Set(plainMode)
-	d.switchMode()
-	d.plain.Set("#abc")
+	a.prompt.Peek().draft.plain.Set("#abc")
 	a.acceptPrompt()
 	got, _ := a.st.Get("note")
 	if len(a.vis.Peek()) != 0 || got.Kind != types.KindColor || got.Color != "#aabbcc" || got.HTML != "" {
@@ -72,7 +69,7 @@ func TestEditFailureKeepsDraft(t *testing.T) {
 	}
 }
 
-// TestEditClipboardText 验证两种面板中编辑、切换格式、粘贴、取消与原位保存
+// TestEditClipboardText 验证两种面板只编辑文字，保存后粘贴新正文且不携带旧格式
 func TestEditClipboardText(t *testing.T) {
 	for _, form := range []int{formBar, formPanel} {
 		for _, theme := range []int{themeClassic, themeGlass} {
@@ -81,7 +78,7 @@ func TestEditClipboardText(t *testing.T) {
 				a.form.Set(form)
 				a.settings = types.DefaultSettings()
 				a.settings.Theme = theme
-				initTestStore(t, a, &types.Record{ID: "note", Kind: types.KindText, Text: "原文", Source: types.Source{AppName: "Notes"}, ListID: "work"})
+				initTestStore(t, a, &types.Record{ID: "note", Kind: types.KindText, Text: "原文", HTML: "<b>原文</b>", Source: types.Source{AppName: "Notes"}, ListID: "work"})
 				before, _ := a.st.Get("note")
 				w, h := panelMinWidth, panelMinHeight
 				if form == formBar {
@@ -103,21 +100,19 @@ func TestEditClipboardText(t *testing.T) {
 					t.Fatal(err)
 				}
 				tt.Frame()
+				if tt.HasText("富文本") || tt.HasText("纯文本") || tt.HasText("加粗") {
+					t.Fatal("编辑器仍显示格式切换或富文本工具")
+				}
 				tt.Key(ui.Cmd, ui.KeyA)
 				tt.Type("新内容")
 				tt.Key(0, ui.KeyEnter)
 				tt.Type("第二行")
-				click("富文本")
-				tt.Key(ui.Cmd, ui.KeyA)
-				click("加粗")
-				click("纯文本")
-				click("富文本")
 				click("保存")
 				got, ok := a.st.Get("note")
-				if !ok || a.prompt.Peek() != nil || got.Text != "新内容\n第二行" || !richtext.ParseHTML(got.HTML).AttributesAt(0).Bold() {
-					t.Fatalf("富文本没有保存：%+v", got)
+				if !ok || a.prompt.Peek() != nil || got.Text != "新内容\n第二行" || got.HTML != "" {
+					t.Fatalf("多行文字没有按纯文本保存：%+v", got)
 				}
-				if got.Source != before.Source || got.ListID != before.ListID || !got.CreatedAt.Equal(before.CreatedAt) || got.Hash == before.Hash || got.Bytes != int64(len(got.Text)+len(got.HTML)) {
+				if got.Source != before.Source || got.ListID != before.ListID || !got.CreatedAt.Equal(before.CreatedAt) || got.Hash == before.Hash || got.Bytes != int64(len(got.Text)) {
 					t.Fatal("编辑后记录元数据不正确")
 				}
 				if !tt.HasText("新内容") || tt.HasText("原文") {
@@ -127,8 +122,8 @@ func TestEditClipboardText(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if html, err := data.Read(transfer.HTML); err != nil || string(html) != got.HTML {
-					t.Fatal("编辑后的粘贴数据缺少格式")
+				if text, err := data.Read(transfer.Text); err != nil || string(text) != got.Text || slices.Contains(data.Formats(), transfer.HTML) {
+					t.Fatal("编辑后的粘贴内容与正文不一致或残留旧格式")
 				}
 				a.openPreview()
 				// 测试窗口需手动模拟贴底预览向上展开的高度
@@ -144,7 +139,6 @@ func TestEditClipboardText(t *testing.T) {
 					t.Fatal("取消编辑改变了预览")
 				}
 				click("编辑文本")
-				click("纯文本")
 				tt.Key(ui.Cmd, ui.KeyA)
 				tt.Type("  纯文本🙂  ")
 				tt.Key(ui.Cmd, ui.KeyS)

@@ -86,7 +86,7 @@ Open **Pause Recording** in the tray menu, the panel’s gear menu, or **Setting
 
 Select a record and press `Shift+Enter`, or choose **Paste As** from its context menu, to paste in a format supported by that record type. For a Markdown link or file path to an image captured from the clipboard, choose a destination when prompted. GoPaste exports the image there and pastes its path or Markdown link.
 
-Choose **Edit Text** from a record’s context menu or preview to switch between plain and rich text. Press `⌘S` on macOS or `Ctrl+S` on Windows to update the original record, or `Esc` to cancel. Saving as plain text removes formatting.
+Choose **Edit Text** from a record’s context menu or preview. Press `⌘S` on macOS or `Ctrl+S` on Windows to save your changes as plain text in the original record. Pressing `Esc` to cancel or saving without changes preserves the original formatting.
 
 Drag a regular or smart list tab onto another tab to reorder your lists. **All** always stays first.
 

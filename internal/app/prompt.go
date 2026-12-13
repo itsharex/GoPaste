@@ -49,10 +49,6 @@ func (a *App) promptOverlay(p palette) {
 						ui.Text(ps.err).Style(s.FontSize(11), s.TextColor(p.danger))
 					})
 					ui.Row().Style(s.Gap(7), s.Justify(s.End), s.Align(s.Center)).Children(func() {
-						if ps.draft != nil {
-							ps.draft.formatButtons(p)
-							ui.Spacer()
-						}
 						a.themeButton(locales.Cancel()).OnClick(func() {
 							a.prompt.Set(nil)
 						})

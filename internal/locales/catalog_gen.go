@@ -275,54 +275,6 @@ func (msgs Messages) RecordMissing() string {
 	return Catalog.Format(msgs.locale, "recordMissing", nil)
 }
 
-// Bold says "加粗"
-// in the language the app shows.
-func Bold() string {
-	return i18n.Say(func(l string) string { return In(l).Bold() })
-}
-
-// Bold says "加粗"
-// in the language of msgs.
-func (msgs Messages) Bold() string {
-	return Catalog.Format(msgs.locale, "bold", nil)
-}
-
-// Italic says "斜体"
-// in the language the app shows.
-func Italic() string {
-	return i18n.Say(func(l string) string { return In(l).Italic() })
-}
-
-// Italic says "斜体"
-// in the language of msgs.
-func (msgs Messages) Italic() string {
-	return Catalog.Format(msgs.locale, "italic", nil)
-}
-
-// Underline says "下划线"
-// in the language the app shows.
-func Underline() string {
-	return i18n.Say(func(l string) string { return In(l).Underline() })
-}
-
-// Underline says "下划线"
-// in the language of msgs.
-func (msgs Messages) Underline() string {
-	return Catalog.Format(msgs.locale, "underline", nil)
-}
-
-// Strikethrough says "删除线"
-// in the language the app shows.
-func Strikethrough() string {
-	return i18n.Say(func(l string) string { return In(l).Strikethrough() })
-}
-
-// Strikethrough says "删除线"
-// in the language of msgs.
-func (msgs Messages) Strikethrough() string {
-	return Catalog.Format(msgs.locale, "strikethrough", nil)
-}
-
 // UpperCase says "大写"
 // in the language the app shows.
 func UpperCase() string {
@@ -1341,18 +1293,6 @@ func EmptyText() string {
 // in the language of msgs.
 func (msgs Messages) EmptyText() string {
 	return Catalog.Format(msgs.locale, "emptyText", nil)
-}
-
-// RichText says "富文本"
-// in the language the app shows.
-func RichText() string {
-	return i18n.Say(func(l string) string { return In(l).RichText() })
-}
-
-// RichText says "富文本"
-// in the language of msgs.
-func (msgs Messages) RichText() string {
-	return Catalog.Format(msgs.locale, "richText", nil)
 }
 
 // NotSet says "未设置"
