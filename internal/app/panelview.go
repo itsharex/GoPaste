@@ -251,25 +251,31 @@ func (a *App) addTabButton(p palette) {
 	})
 }
 
-// listPane 保持滚动偏移展示虚拟记录列表并为悬浮玻璃控制区预留空间
+// listPane 保持滚动偏移展示虚拟记录列表，独立布局空状态并避开悬浮玻璃顶栏
 func (a *App) listPane(p palette) {
-	selected := ui.NewSelector(a.sel)
-	list := ui.List(a.vis, func(item store.RecordRef) string { return item.ID }, func(_ store.RecordRef, row ui.ListRow) {
-		// 记录保留原有标识但位置改变时，重新绑定索引和选择事件
-		ui.DynamicOn(row.Index, func(i int) { a.panelRow(a.recordAt(i), i, selected) })
-	}).RowHeight(a.panelRowHeight()).KeepOffset(true).Style(style.Grow(1), style.Padding(panelListPadding, 7), style.Gap(panelRowGap))
-	a.list = list
-	ui.OnCleanup(func() {
-		if a.list == list {
-			a.list = nil
+	ui.Column().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+		selected := ui.NewSelector(a.sel)
+		list := ui.List(a.vis, func(item store.RecordRef) string { return item.ID }, func(_ store.RecordRef, row ui.ListRow) {
+			// 记录保留原有标识但位置改变时，重新绑定索引和选择事件
+			ui.DynamicOn(row.Index, func(i int) { a.panelRow(a.recordAt(i), i, selected) })
+		}).RowHeight(a.panelRowHeight()).KeepOffset(true).Style(style.Grow(1), style.Padding(panelListPadding, 7), style.Gap(panelRowGap))
+		a.list = list
+		ui.OnCleanup(func() {
+			if a.list == list {
+				a.list = nil
+			}
+		})
+		list.TrackScroll(a.listScroll)
+		var top float32
+		if a.settings.Theme == themeGlass {
+			top = glassHeaderHeight
+			list.Style(style.Padding(glassHeaderHeight+panelListPadding, 10, panelListPadding)).ScrollbarInsets(style.Pad(glassHeaderHeight, 0, 0))
 		}
-	})
-	list.TrackScroll(a.listScroll)
-	if a.settings.Theme == themeGlass {
-		list.Style(style.Padding(glassHeaderHeight+panelListPadding, 10, panelListPadding)).ScrollbarInsets(style.Pad(glassHeaderHeight, 0, 0))
-	}
-	list.Children(func() {
-		ui.Show(func() bool { return len(a.vis.Get()) == 0 && !a.searching.Get() }, func() { a.emptyState(p) })
+		// 异步搜索结束时由普通容器重新布局提示，避免虚拟列表的空状态子节点尺寸未更新
+		ui.Show(func() bool { return len(a.vis.Get()) == 0 && !a.searching.Get() }, func() {
+			ui.Box().Style(style.Position(style.Absolute), style.Top(top), style.Left(0), style.Right(0), style.Bottom(0)).
+				PassThrough(true).Children(func() { a.emptyState(p) })
+		})
 	})
 }
 
