@@ -26,7 +26,10 @@ const blobVersion byte = 1
 // Open 使用系统密钥库解锁历史记录和资源
 func Open(dir string) (*Store, error) {
 	secrets := mygo.Secrets.Service("dev.gopaste.app")
-	key, err := historyKey(dir, secrets.Get, secrets.Set)
+	// 使用原有密钥库写入方式，不启用新版的可选密钥保护参数
+	key, err := historyKey(dir, secrets.Get, func(name string, value []byte) error {
+		return secrets.Set(name, value)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("解锁剪贴板历史失败：%w", err)
 	}
